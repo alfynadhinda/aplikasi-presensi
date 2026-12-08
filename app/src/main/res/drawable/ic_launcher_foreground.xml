@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/logo_bamper08_fg"
+        android:drawable="@drawable/ic_bamper_connect_fg"
         android:gravity="center" />
 </layer-list>

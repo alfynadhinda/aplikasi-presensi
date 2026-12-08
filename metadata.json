@@ -1,5 +1,5 @@
 {
-  "name": "BAMPER 08",
+  "name": "BAMPER CONNECT",
   "description": "Aplikasi presensi QR, transparansi keuangan kas, agenda, dan polling untuk Muda-Mudi BAMPER '08 (Brigade Anak Muda Peduli Masyarakat).",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

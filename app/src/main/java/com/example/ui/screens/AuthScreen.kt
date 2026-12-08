@@ -115,7 +115,7 @@ fun AuthScreen(
             Spacer(Modifier.height(14.dp))
 
             Text(
-                text = "BAMPER '08",
+                text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary
             )

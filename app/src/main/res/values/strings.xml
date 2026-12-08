@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">BAMPER 08</string>
+    <string name="org_full_name">Brigade Anak Muda Peduli Masyarakat</string>
+    <string name="org_code_subtitle">Muda-Mudi BAMPER \'08</string>
+    <string name="cd_org_logo">Lambang resmi organisasi BAMPER 08 Brigade Anak Muda Peduli Masyarakat</string>
+    <string name="cd_scan_qr_button">Pindai kode QR presensi rapat</string>
+    <string name="cd_notifications">Pusat notifikasi organisasi</string>
+    <string name="cd_profile_settings">Pengaturan profil dan tema</string>
+    <string name="cd_export_report">Ekspor laporan ke PDF atau CSV</string>
+    <string name="cd_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
+    <string name="notif_channel_agenda_name">Agenda &amp; Pengingat Rapat</string>
+    <string name="notif_channel_agenda_desc">Pengingat otomatis dan pengumuman agenda baru dari Sekretaris atau Ketua</string>
+    <string name="notif_channel_activity_name">Aktivitas Kas &amp; Polling</string>
+    <string name="notif_channel_activity_desc">Pembaruan transaksi kas Bendahara dan polling terbuka anggota</string>
+</resources>

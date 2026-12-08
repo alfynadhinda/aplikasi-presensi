@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "Locks first-run Super Admin initialization once completed.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "superAdminUid": { "type": "string" },
+        "initializedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "superAdminUid", "initializedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "BAMPER 08 member or officer profile with RBAC role and first-login password flag.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "fullName": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "KETUA", "SEKRETARIS", "BENDAHARA", "ANGGOTA"] },
+        "mustChangePassword": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "fullName", "role", "mustChangePassword", "active", "createdAt", "updatedAt"]
+    },
+    "UsernameMapping": {
+      "title": "UsernameMapping",
+      "description": "Unique username lookup mapping to Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "active", "createdAt"]
+    },
+    "Agenda": {
+      "title": "Agenda",
+      "description": "Meeting or activity agenda created by Sekretaris, Ketua, or Super Admin with QR attendance session.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "locationName": { "type": "string" },
+        "eventAt": { "type": "string", "format": "date-time" },
+        "qrToken": { "type": "string" },
+        "qrActive": { "type": "boolean" },
+        "attendanceCount": { "type": "integer" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "locationName", "eventAt", "qrToken", "qrActive", "attendanceCount", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Attendance entry for a member in a meeting via QR scan or manual admin edit.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "memberName": { "type": "string" },
+        "username": { "type": "string" },
+        "status": { "type": "string", "enum": ["HADIR", "IZIN", "TIDAK_HADIR"] },
+        "method": { "type": "string", "enum": ["QR_SCAN", "MANUAL_ADMIN"] },
+        "note": { "type": "string" },
+        "editedByUid": { "type": "string" },
+        "editedByName": { "type": "string" },
+        "scannedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "memberName", "username", "status", "method", "scannedAt", "updatedAt"]
+    },
+    "FinanceSummary": {
+      "title": "FinanceSummary",
+      "description": "Atomic aggregated cash balance overview.",
+      "type": "object",
+      "properties": {
+        "totalIncome": { "type": "integer" },
+        "totalExpense": { "type": "integer" },
+        "balance": { "type": "integer" },
+        "transactionCount": { "type": "integer" },
+        "updatedByUid": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalIncome", "totalExpense", "balance", "transactionCount", "updatedByUid", "updatedByName", "updatedAt"]
+    },
+    "FinanceTransaction": {
+      "title": "FinanceTransaction",
+      "description": "Individual income or expense entry managed by Bendahara or Super Admin.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"] },
+        "amount": { "type": "integer" },
+        "category": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "transactionDate": { "type": "string", "format": "date-time" },
+        "monthKey": { "type": "string" },
+        "recordedByUid": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "amount", "category", "title", "notes", "transactionDate", "monthKey", "recordedByUid", "recordedByName", "createdAt", "updatedAt"]
+    },
+    "Poll": {
+      "title": "Poll",
+      "description": "Open organizational poll with multiple options.",
+      "type": "object",
+      "properties": {
+        "question": { "type": "string" },
+        "description": { "type": "string" },
+        "options": { "type": "array" },
+        "totalVotes": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "allowComments": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["question", "description", "options", "totalVotes", "active", "allowComments", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Single vote per user showing voter identity, chosen option, and optional comment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "voterName": { "type": "string" },
+        "voterUsername": { "type": "string" },
+        "voterRole": { "type": "string" },
+        "optionId": { "type": "string" },
+        "optionLabel": { "type": "string" },
+        "commentText": { "type": "string" },
+        "votedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "voterName", "voterUsername", "voterRole", "optionId", "optionLabel", "commentText", "votedAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Organizational announcement created by Super Admin, Ketua, Sekretaris, or Bendahara for all users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "pinned", "authorUid", "authorName", "authorRole", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Activity notification triggered by new agendas, finance updates, polls, or announcements.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "category": { "type": "string", "enum": ["AGENDA", "FINANCE", "POLL", "ANNOUNCEMENT", "SYSTEM"] },
+        "referenceId": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "category", "referenceId", "createdByUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable organizational audit trail for administrative and financial actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "targetSummary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/system_meta/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "First-run Super Admin bootstrap lock."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profiles and RBAC roles."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameMapping" },
+      "description": "Username uniqueness registry."
+    },
+    "/agendas/{agendaId}": {
+      "schema": { "$ref": "#/entities/Agenda" },
+      "description": "Agendas and QR attendance sessions."
+    },
+    "/agendas/{agendaId}/attendances/{memberUid}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Per-member attendance record for an agenda."
+    },
+    "/finance_summary/{docId}": {
+      "schema": { "$ref": "#/entities/FinanceSummary" },
+      "description": "Aggregated financial overview counters."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinanceTransaction" },
+      "description": "Transparent cash income and expense transactions."
+    },
+    "/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/Poll" },
+      "description": "Open organizational polls."
+    },
+    "/polls/{pollId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "One vote per UID with voter name and optional comment."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Broadcast announcements visible to all active users."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Activity notifications feed."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Audit log entries visible exclusively to Super Admin."
+    }
+  }
+}

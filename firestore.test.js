@@ -1,0 +1,475 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+const SUPER_UID = "super_uid_1";
+const KETUA_UID = "ketua_uid_2";
+const SEKRE_UID = "sekre_uid_3";
+const BENDA_UID = "benda_uid_4";
+const ANGGOTA_UID = "anggota_uid_5";
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+async function seedRoles() {
+  const now = new Date(Date.now() - 5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("system_meta").doc("bootstrap").set({
+      initialized: true,
+      superAdminUid: SUPER_UID,
+      initializedAt: now,
+    });
+    const users = [
+      [SUPER_UID, "superadmin", "Super Admin BAMPER", "SUPER_ADMIN", false],
+      [KETUA_UID, "ketua08", "Ketua Umum", "KETUA", false],
+      [SEKRE_UID, "sekretaris08", "Sekretaris Organisasi", "SEKRETARIS", false],
+      [BENDA_UID, "bendahara08", "Bendahara Kas", "BENDAHARA", false],
+      [ANGGOTA_UID, "anggota08", "Anggota Aktif", "ANGGOTA", true],
+    ];
+    for (const [uid, username, fullName, role, mustChange] of users) {
+      await db.collection("users").doc(uid).set({
+        username,
+        fullName,
+        role,
+        mustChangePassword: mustChange,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db.collection("usernames").doc(username).set({
+        uid,
+        active: true,
+        createdAt: now,
+      });
+    }
+  });
+}
+
+test("First-run Super Admin bootstrap batch succeeds once, enables all 7 reads, and locks afterwards", async () => {
+  const now = new Date(Date.now() - 2000);
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+
+  const batch = superDb.batch();
+  batch.set(superDb.collection("users").doc(SUPER_UID), {
+    username: "alfy",
+    fullName: "Alfy Super Admin",
+    role: "SUPER_ADMIN",
+    mustChangePassword: false,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(superDb.collection("usernames").doc("alfy"), {
+    uid: SUPER_UID,
+    active: true,
+    createdAt: now,
+  });
+  batch.set(superDb.collection("system_meta").doc("bootstrap"), {
+    initialized: true,
+    superAdminUid: SUPER_UID,
+    initializedAt: now,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Immediately verify all 7 reads queried by MainFeatureViewModel
+  await assertSucceeds(superDb.collection("finance_summary").doc("overview").get());
+  await assertSucceeds(superDb.collection("transactions").get());
+  await assertSucceeds(superDb.collection("agendas").get());
+  await assertSucceeds(superDb.collection("polls").get());
+  await assertSucceeds(superDb.collection("notifications").get());
+  await assertSucceeds(superDb.collection("audit_logs").get());
+  await assertSucceeds(superDb.collection("users").get());
+
+  // Second bootstrap attempt by another user must fail
+  const rogueDb = testEnv.authenticatedContext("rogue_1").firestore();
+  await assertFails(
+    rogueDb.collection("users").doc("rogue_1").set({
+      username: "rogue",
+      fullName: "Rogue Admin",
+      role: "SUPER_ADMIN",
+      mustChangePassword: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("RBAC User management: only Super Admin can create/change roles; Anggota can clear mustChangePassword only", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+
+  // Super Admin creates a new member
+  await assertSucceeds(
+    superDb.collection("users").doc("new_member_1").set({
+      username: "budi08",
+      fullName: "Budi Santoso",
+      role: "ANGGOTA",
+      mustChangePassword: true,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota updates own mustChangePassword from true -> false
+  await assertSucceeds(
+    anggotaDb.collection("users").doc(ANGGOTA_UID).update({
+      mustChangePassword: false,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota cannot escalate role
+  await assertFails(
+    anggotaDb.collection("users").doc(ANGGOTA_UID).update({
+      role: "SUPER_ADMIN",
+      updatedAt: now,
+    })
+  );
+
+  // Sekretaris cannot create users or change roles
+  await assertFails(
+    sekreDb.collection("users").doc(ANGGOTA_UID).update({
+      role: "BENDAHARA",
+      updatedAt: now,
+    })
+  );
+});
+
+test("Finance RBAC: Bendahara & Super Admin can write; Sekretaris/Ketua/Anggota are read-only", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  const txPayload = {
+    type: "INCOME",
+    amount: 150000,
+    category: "Iuran Kas",
+    title: "Kas Rutin Desember",
+    notes: "Setoran rapat bulanan",
+    transactionDate: now,
+    monthKey: "2026-12",
+    recordedByUid: BENDA_UID,
+    recordedByName: "Bendahara Kas",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(bendaDb.collection("transactions").doc("tx_1").set(txPayload));
+  await assertSucceeds(
+    superDb.collection("transactions").doc("tx_2").set({
+      ...txPayload,
+      recordedByUid: SUPER_UID,
+      recordedByName: "Super Admin BAMPER",
+    })
+  );
+
+  // Anggota & Sekretaris can read transparently
+  await assertSucceeds(anggotaDb.collection("transactions").get());
+  await assertSucceeds(sekreDb.collection("transactions").get());
+
+  // Anggota & Sekretaris cannot write transactions
+  await assertFails(
+    sekreDb.collection("transactions").doc("tx_3").set({
+      ...txPayload,
+      recordedByUid: SEKRE_UID,
+    })
+  );
+  await assertFails(
+    anggotaDb.collection("transactions").doc("tx_4").set({
+      ...txPayload,
+      recordedByUid: ANGGOTA_UID,
+    })
+  );
+});
+
+test("QR Attendance & Manual Edit by Sekretaris: member scans QR once; Sekretaris edits manually", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+
+  // Sekretaris creates agenda
+  await assertSucceeds(
+    sekreDb.collection("agendas").doc("ag_1").set({
+      title: "Rapat Rutin BAMPER 08",
+      description: "Pembahasan program bakti sosial",
+      locationName: "Balai RW 08",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "TOKEN12345",
+      qrActive: true,
+      attendanceCount: 0,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bendahara cannot create agendas
+  await assertFails(
+    bendaDb.collection("agendas").doc("ag_2").set({
+      title: "Rapat Ilegal",
+      description: "Test",
+      locationName: "Balai",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "TOKEN99999",
+      qrActive: true,
+      attendanceCount: 0,
+      createdByUid: BENDA_UID,
+      createdByName: "Bendahara Kas",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota scans QR atomically using batch
+  const batch = anggotaDb.batch();
+  batch.set(anggotaDb.collection("agendas").doc("ag_1").collection("attendances").doc(ANGGOTA_UID), {
+    uid: ANGGOTA_UID,
+    memberName: "Anggota Aktif",
+    username: "anggota08",
+    status: "HADIR",
+    method: "QR_SCAN",
+    note: "",
+    scannedAt: now,
+    updatedAt: now,
+  });
+  batch.update(anggotaDb.collection("agendas").doc("ag_1"), {
+    attendanceCount: 1,
+    updatedAt: now,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Sekretaris manually marks Bendahara as IZIN (failed QR or absent)
+  await assertSucceeds(
+    sekreDb.collection("agendas").doc("ag_1").collection("attendances").doc(BENDA_UID).set({
+      uid: BENDA_UID,
+      memberName: "Bendahara Kas",
+      username: "bendahara08",
+      status: "IZIN",
+      method: "MANUAL_ADMIN",
+      note: "Kamera bermasalah",
+      editedByUid: SEKRE_UID,
+      editedByName: "Sekretaris Organisasi",
+      scannedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota cannot manually edit another user's attendance
+  await assertFails(
+    anggotaDb.collection("agendas").doc("ag_1").collection("attendances").doc(BENDA_UID).update({
+      status: "HADIR",
+      method: "MANUAL_ADMIN",
+      editedByUid: ANGGOTA_UID,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Open Polls: 1 vote per UID, visible voter names & comments", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+
+  await assertSucceeds(
+    sekreDb.collection("polls").doc("poll_1").set({
+      question: "Lokasi Bakti Sosial Bulan Ini?",
+      description: "Pilih lokasi prioritas",
+      options: [
+        { id: "opt_1", label: "RW 08", voteCount: 0 },
+        { id: "opt_2", label: "Panti Asuhan", voteCount: 0 },
+      ],
+      totalVotes: 0,
+      active: true,
+      allowComments: true,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota casts 1 vote with comment atomically
+  const voteBatch = anggotaDb.batch();
+  voteBatch.set(anggotaDb.collection("polls").doc("poll_1").collection("votes").doc(ANGGOTA_UID), {
+    uid: ANGGOTA_UID,
+    voterName: "Anggota Aktif",
+    voterUsername: "anggota08",
+    voterRole: "ANGGOTA",
+    optionId: "opt_1",
+    optionLabel: "RW 08",
+    commentText: "Setuju di RW 08 agar warga ikut berpartisipasi",
+    votedAt: now,
+  });
+  voteBatch.update(anggotaDb.collection("polls").doc("poll_1"), {
+    options: [
+      { id: "opt_1", label: "RW 08", voteCount: 1 },
+      { id: "opt_2", label: "Panti Asuhan", voteCount: 0 },
+    ],
+    totalVotes: 1,
+    updatedAt: now,
+  });
+  await assertSucceeds(voteBatch.commit());
+
+  // Duplicate vote by same UID must fail
+  await assertFails(
+    anggotaDb.collection("polls").doc("poll_1").collection("votes").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_2",
+      optionLabel: "Panti Asuhan",
+      commentText: "Ubah pilihan",
+      votedAt: now,
+    })
+  );
+
+  // Other users can transparently read who voted and their comments
+  await assertSucceeds(bendaDb.collection("polls").doc("poll_1").collection("votes").get());
+});
+
+test("Super Admin excluded from attendance & Ketua blocked from audit_logs", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+
+  await assertSucceeds(
+    sekreDb.collection("agendas").doc("ag_2").set({
+      title: "Rapat Pleno",
+      description: "Koordinasi",
+      locationName: "Sekretariat",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "ABC987654",
+      qrActive: true,
+      attendanceCount: 0,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Super Admin cannot self-scan QR attendance
+  const superScanBatch = superDb.batch();
+  superScanBatch.set(superDb.collection("agendas").doc("ag_2").collection("attendances").doc(SUPER_UID), {
+    uid: SUPER_UID,
+    memberName: "Super Admin BAMPER",
+    username: "superadmin",
+    status: "HADIR",
+    method: "QR_SCAN",
+    note: "",
+    scannedAt: now,
+    updatedAt: now,
+  });
+  superScanBatch.update(superDb.collection("agendas").doc("ag_2"), {
+    attendanceCount: 1,
+    updatedAt: now,
+  });
+  await assertFails(superScanBatch.commit());
+
+  // Sekretaris cannot mark Super Admin manually in attendance
+  await assertFails(
+    sekreDb.collection("agendas").doc("ag_2").collection("attendances").doc(SUPER_UID).set({
+      uid: SUPER_UID,
+      memberName: "Super Admin BAMPER",
+      username: "superadmin",
+      status: "HADIR",
+      method: "MANUAL_ADMIN",
+      note: "Coba absen superadmin",
+      editedByUid: SEKRE_UID,
+      editedByName: "Sekretaris Organisasi",
+      scannedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Ketua cannot list audit_logs; Super Admin can
+  await assertFails(ketuaDb.collection("audit_logs").get());
+  await assertSucceeds(superDb.collection("audit_logs").get());
+});
+
+test("Announcements RBAC: Super Admin, Ketua, Sekretaris, Bendahara can broadcast; Anggota reads only", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  const makePayload = (uid, name, role, title) => ({
+    title,
+    body: "Harap seluruh anggota hadir tepat waktu dengan atribut lengkap.",
+    pinned: true,
+    authorUid: uid,
+    authorName: name,
+    authorRole: role,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await assertSucceeds(superDb.collection("announcements").doc("ann_1").set(makePayload(SUPER_UID, "Super Admin BAMPER", "SUPER_ADMIN", "Info Super Admin")));
+  await assertSucceeds(ketuaDb.collection("announcements").doc("ann_2").set(makePayload(KETUA_UID, "Ketua Umum", "KETUA", "Arahan Ketua")));
+  await assertSucceeds(sekreDb.collection("announcements").doc("ann_3").set(makePayload(SEKRE_UID, "Sekretaris Organisasi", "SEKRETARIS", "Info Sekretaris")));
+  await assertSucceeds(bendaDb.collection("announcements").doc("ann_4").set(makePayload(BENDA_UID, "Bendahara Kas", "BENDAHARA", "Info Iuran Kas")));
+
+  // Anggota reads announcements cleanly
+  await assertSucceeds(anggotaDb.collection("announcements").get());
+
+  // Anggota cannot create or delete announcements
+  await assertFails(anggotaDb.collection("announcements").doc("ann_5").set(makePayload(ANGGOTA_UID, "Anggota Aktif", "ANGGOTA", "Ilegal")));
+  await assertFails(anggotaDb.collection("announcements").doc("ann_1").delete());
+});
+

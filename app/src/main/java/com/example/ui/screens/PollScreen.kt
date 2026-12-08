@@ -24,12 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -87,12 +89,15 @@ fun PollScreen(
         onSuccess: () -> Unit
     ) -> Unit,
     onTogglePollActive: (Poll, Boolean) -> Unit,
+    onDeletePoll: (Poll, onSuccess: () -> Unit) -> Unit,
     onCastVote: (pollId: String, option: PollOption, commentText: String, onSuccess: () -> Unit) -> Unit,
     onSelectPollForDetail: (Poll?) -> Unit
 ) {
     val canManagePolls = profile.parsedRole.canManagePolls
+    val canDeletePolls = profile.parsedRole.canDeletePolls
     var showCreateDialog by remember { mutableStateOf(false) }
     var votingPoll by remember { mutableStateOf<Poll?>(null) }
+    var deletingPoll by remember { mutableStateOf<Poll?>(null) }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -154,9 +159,11 @@ fun PollScreen(
                             PollCard(
                                 poll = poll,
                                 canManage = canManagePolls,
+                                canDelete = canDeletePolls,
                                 onOpenVote = { votingPoll = poll },
                                 onOpenVoters = { onSelectPollForDetail(poll) },
-                                onToggleActive = { onTogglePollActive(poll, !poll.active) }
+                                onToggleActive = { onTogglePollActive(poll, !poll.active) },
+                                onDelete = { deletingPoll = poll }
                             )
                         }
                     }
@@ -213,15 +220,30 @@ fun PollScreen(
             onDismiss = { onSelectPollForDetail(null) }
         )
     }
+
+    deletingPoll?.let { poll ->
+        DeletePollConfirmationDialog(
+            poll = poll,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) deletingPoll = null },
+            onConfirmDelete = {
+                onDeletePoll(poll) {
+                    deletingPoll = null
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun PollCard(
     poll: Poll,
     canManage: Boolean,
+    canDelete: Boolean,
     onOpenVote: () -> Unit,
     onOpenVoters: () -> Unit,
-    onToggleActive: () -> Unit
+    onToggleActive: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
     Surface(
@@ -260,15 +282,31 @@ private fun PollCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
-                if (canManage) {
-                    IconButton(
-                        onClick = onToggleActive,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = if (poll.active) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                            contentDescription = if (poll.active) "Tutup polling" else "Buka polling kembali"
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (canManage) {
+                        IconButton(
+                            onClick = onToggleActive,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (poll.active) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = if (poll.active) "Tutup polling" else "Buka polling kembali"
+                            )
+                        }
+                    }
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_poll_button_${poll.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus polling ${poll.question}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -668,6 +706,58 @@ private fun CreatePollDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun DeletePollConfirmationDialog(
+    poll: Poll,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Hapus Polling Permanen?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = poll.question,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Polling beserta seluruh ${poll.totalVotes} suara, komentar pemilih, dan notifikasinya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_poll_button")
+            ) {
+                Text(if (isBusy) "Menghapus..." else "Hapus Permanen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
         }
     )
 }

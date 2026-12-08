@@ -7,6 +7,7 @@ import com.example.model.PollOption
 import com.example.model.PollVote
 import com.example.model.UserProfile
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -271,4 +272,113 @@ class PollNotificationRepository(
                 }
                 throw error
             }
+
+    suspend fun deletePoll(poll: Poll, actor: UserProfile): Result<Unit> {
+        var path = "polls/${poll.id}"
+        return try {
+            val uid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole.canDeletePolls) {
+                "Hanya Super Admin yang dapat menghapus polling."
+            }
+            val pollRef = db.collection("polls").document(poll.id)
+
+            path = "polls/${poll.id}/votes"
+            val votesSnap = pollRef.collection("votes").get().await()
+            commitDeletesInChunks(votesSnap.documents.map { it.reference })
+
+            path = "notifications"
+            val notifSnap = db.collection("notifications")
+                .whereEqualTo("referenceId", poll.id)
+                .get()
+                .await()
+            val pollNotifRefs = notifSnap.documents
+                .filter { it.getString("category") == NotificationCategory.POLL.name }
+                .map { it.reference }
+            commitDeletesInChunks(pollNotifRefs)
+
+            path = "polls/${poll.id}"
+            val batch = db.batch()
+            batch.delete(pollRef)
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "DELETE_POLL",
+                    "targetSummary" to "Hapus polling '${poll.question}' (${votesSnap.size()} suara)".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotification(notification: AppNotification, actor: UserProfile): Result<Unit> {
+        val path = "notifications/${notification.id}"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole.canDeleteNotificationsPermanently) {
+                "Hanya Super Admin yang dapat menghapus notifikasi secara permanen."
+            }
+            db.collection("notifications").document(notification.id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteNotificationsBatch(notifications: List<AppNotification>, actor: UserProfile): Result<Int> {
+        val path = "notifications"
+        return try {
+            val uid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole.canDeleteNotificationsPermanently) {
+                "Hanya Super Admin yang dapat membersihkan seluruh notifikasi."
+            }
+            if (notifications.isEmpty()) return Result.success(0)
+
+            val refs = notifications.mapNotNull { n ->
+                n.id.takeIf { it.isNotBlank() }?.let { db.collection("notifications").document(it) }
+            }
+            commitDeletesInChunks(refs)
+
+            db.collection("audit_logs").document().set(
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "CLEAR_NOTIFICATIONS",
+                    "targetSummary" to "Bersihkan ${refs.size} notifikasi organisasi".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(refs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun commitDeletesInChunks(refs: List<DocumentReference>) {
+        if (refs.isEmpty()) return
+        refs.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
+        }
+    }
 }

@@ -425,6 +425,12 @@ private fun AuthenticatedPortal(
                         onDeleteAnnouncement = { ann ->
                             mainViewModel.deleteAnnouncement(ann, profile)
                         },
+                        onRemoveNotification = { notif ->
+                            mainViewModel.removeNotification(notif, profile)
+                        },
+                        onClearAllNotifications = { notifs, done ->
+                            mainViewModel.clearAllNotifications(notifs, profile, done)
+                        },
                         onSignOut = onSignOut
                     )
 
@@ -457,6 +463,9 @@ private fun AuthenticatedPortal(
                         onTogglePollActive = { poll, active ->
                             mainViewModel.togglePollActive(poll, active, profile)
                         },
+                        onDeletePoll = { poll, done ->
+                            mainViewModel.deletePoll(poll, profile, done)
+                        },
                         onCastVote = { pollId, opt, comment, done ->
                             mainViewModel.castVote(pollId, opt, comment, profile, done)
                         },
@@ -480,6 +489,9 @@ private fun AuthenticatedPortal(
                         onRegenerateQrToken = { agenda ->
                             mainViewModel.regenerateQrToken(agenda, profile)
                         },
+                        onDeleteAgenda = { agenda, done ->
+                            mainViewModel.deleteAgenda(agenda, profile, done)
+                        },
                         onOpenRoster = { mainViewModel.selectAgendaForRoster(it) },
                         onUpdateManualAttendance = { agenda, targetMember, status, note, done ->
                             mainViewModel.updateManualAttendance(agenda, targetMember, status, note, profile, done)
@@ -489,6 +501,9 @@ private fun AuthenticatedPortal(
                         },
                         onUpdateUserRoleAndStatus = { targetUser, newRole, active, reqChange, done ->
                             mainViewModel.updateUserRoleAndStatus(targetUser, newRole, active, reqChange, profile, done)
+                        },
+                        onDeleteUserAccount = { targetUser, done ->
+                            mainViewModel.deleteUserAccount(targetUser, profile, done)
                         },
                         onSaveAttendanceExport = { format, agenda ->
                             mainViewModel.requestSaveAttendanceReport(format, agenda)

@@ -40,6 +40,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -108,6 +109,8 @@ fun HomeScreen(
     onCreateAnnouncement: (title: String, body: String, pinned: Boolean, onSuccess: () -> Unit) -> Unit,
     onToggleAnnouncementPinned: (Announcement, Boolean) -> Unit,
     onDeleteAnnouncement: (Announcement) -> Unit,
+    onRemoveNotification: (AppNotification) -> Unit,
+    onClearAllNotifications: (List<AppNotification>, onSuccess: () -> Unit) -> Unit,
     onSignOut: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
@@ -621,6 +624,10 @@ fun HomeScreen(
     if (showNotificationsSheet) {
         NotificationsBottomSheet(
             notifications = notifications,
+            canDeletePermanently = profile.parsedRole.canDeleteNotificationsPermanently,
+            isBusy = isBusy,
+            onRemoveItem = onRemoveNotification,
+            onClearAll = { done -> onClearAllNotifications(notifications, done) },
             onDismiss = { showNotificationsSheet = false }
         )
     }
@@ -936,9 +943,15 @@ private fun QuickActionCard(
 @Composable
 private fun NotificationsBottomSheet(
     notifications: List<AppNotification>,
+    canDeletePermanently: Boolean,
+    isBusy: Boolean,
+    onRemoveItem: (AppNotification) -> Unit,
+    onClearAll: (onSuccess: () -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -950,17 +963,50 @@ private fun NotificationsBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("Pusat Notifikasi Organisasi", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Pusat Notifikasi",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                if (notifications.isNotEmpty()) {
+                    TextButton(
+                        onClick = {
+                            if (canDeletePermanently) showClearAllConfirm = true
+                            else onClearAll {}
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("clear_all_notifications_button")
+                    ) {
+                        Text(
+                            text = "Bersihkan Semua",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+            if (notifications.isNotEmpty()) {
+                Text(
+                    text = if (canDeletePermanently) {
+                        "Sebagai Super Admin, menghapus notifikasi akan menghapusnya permanen untuk semua anggota."
+                    } else {
+                        "Menghapus notifikasi hanya menyembunyikannya dari tampilan akun Anda."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             if (notifications.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Filled.Notifications,
                     title = "Belum Ada Aktivitas",
-                    subtitle = "Pembaruan agenda, kas, dan polling akan muncul secara real-time di sini."
+                    subtitle = "Pembaruan agenda, kas, pengumuman, dan polling akan muncul secara real-time di sini."
                 )
             } else {
                 LazyColumn(
@@ -974,16 +1020,51 @@ private fun NotificationsBottomSheet(
                             shadowElevation = bamperColors.cardShadowElevation,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 6.dp, bottom = 12.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(notif.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                    Text(notif.parsedCategory.labelId, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = notif.parsedCategory.labelId,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = notif.title,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onRemoveItem(notif) },
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("delete_notification_button_${notif.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = if (canDeletePermanently) {
+                                                "Hapus permanen notifikasi ${notif.title}"
+                                            } else {
+                                                "Sembunyikan notifikasi ${notif.title}"
+                                            },
+                                            tint = if (canDeletePermanently) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    }
                                 }
                                 Spacer(Modifier.height(4.dp))
-                                Text(notif.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = notif.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = formatDateTime(notif.createdAt?.toDate()?.time ?: 0L),
@@ -996,6 +1077,45 @@ private fun NotificationsBottomSheet(
                 }
             }
         }
+    }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showClearAllConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Bersihkan Semua Notifikasi?") },
+            text = {
+                Text(
+                    "Seluruh ${notifications.size} notifikasi organisasi akan dihapus permanen untuk semua anggota. Tindakan ini tidak dapat dibatalkan."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAll { showClearAllConfirm = false }
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_notifications_button")
+                ) {
+                    Text(if (isBusy) "Menghapus..." else "Hapus Semua")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllConfirm = false }, enabled = !isBusy) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 

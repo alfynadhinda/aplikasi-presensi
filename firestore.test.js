@@ -473,3 +473,175 @@ test("Announcements RBAC: Super Admin, Ketua, Sekretaris, Bendahara can broadcas
   await assertFails(anggotaDb.collection("announcements").doc("ann_1").delete());
 });
 
+test("Super Admin user deletion: only non-SUPER_ADMIN users & their records can be deleted by Super Admin", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  // Seed another Super Admin plus sample attendance, vote, transaction, announcement, notification for ANGGOTA_UID
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc("super_uid_2").set({
+      username: "superadmin2",
+      fullName: "Super Admin Cadangan",
+      role: "SUPER_ADMIN",
+      mustChangePassword: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("agendas").doc("ag_del").set({
+      title: "Rapat Evaluasi",
+      description: "Pembahasan",
+      locationName: "Sekretariat",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "DELTOKEN12",
+      qrActive: true,
+      attendanceCount: 1,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("agendas").doc("ag_del").collection("attendances").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "HADIR",
+      method: "QR_SCAN",
+      note: "",
+      scannedAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_del").set({
+      question: "Pilih jadwal rapat?",
+      description: "",
+      options: [
+        { id: "opt_1", label: "Sabtu", voteCount: 1 },
+        { id: "opt_2", label: "Minggu", voteCount: 0 },
+      ],
+      totalVotes: 1,
+      active: true,
+      allowComments: true,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_del").collection("votes").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_1",
+      optionLabel: "Sabtu",
+      commentText: "Siap",
+      votedAt: now,
+    });
+  });
+
+  // Non-Super Admin cannot delete users, attendances, or votes
+  await assertFails(ketuaDb.collection("users").doc(ANGGOTA_UID).delete());
+  await assertFails(anggotaDb.collection("agendas").doc("ag_del").collection("attendances").doc(ANGGOTA_UID).delete());
+  await assertFails(ketuaDb.collection("polls").doc("poll_del").collection("votes").doc(ANGGOTA_UID).delete());
+
+  // Super Admin cannot delete self or another SUPER_ADMIN
+  await assertFails(superDb.collection("users").doc(SUPER_UID).delete());
+  await assertFails(superDb.collection("users").doc("super_uid_2").delete());
+
+  // Super Admin can delete non-SUPER_ADMIN user's attendance, vote, username mapping, and profile
+  await assertSucceeds(superDb.collection("agendas").doc("ag_del").collection("attendances").doc(ANGGOTA_UID).delete());
+  await assertSucceeds(superDb.collection("polls").doc("poll_del").collection("votes").doc(ANGGOTA_UID).delete());
+  await assertSucceeds(superDb.collection("usernames").doc("anggota08").delete());
+  await assertSucceeds(superDb.collection("users").doc(ANGGOTA_UID).delete());
+});
+
+test("Notifications, Polls, and Agendas deletion: Super Admin only; others denied", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("notifications").doc("notif_1").set({
+      title: "Agenda Baru",
+      body: "Rapat besok malam",
+      category: "AGENDA",
+      referenceId: "ag_x",
+      createdByUid: SEKRE_UID,
+      createdAt: now,
+    });
+    await db.collection("agendas").doc("ag_x").set({
+      title: "Rapat Bulanan",
+      description: "Pembahasan rutin",
+      locationName: "Sekretariat",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "QRTST12345",
+      qrActive: true,
+      attendanceCount: 1,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("agendas").doc("ag_x").collection("attendances").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "HADIR",
+      method: "QR_SCAN",
+      note: "",
+      scannedAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_x").set({
+      question: "Pilih tanggal kegiatan?",
+      description: "",
+      options: [
+        { id: "opt_1", label: "Sabtu", voteCount: 1 },
+        { id: "opt_2", label: "Minggu", voteCount: 0 },
+      ],
+      totalVotes: 1,
+      active: true,
+      allowComments: true,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_x").collection("votes").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_1",
+      optionLabel: "Sabtu",
+      commentText: "Sabtu cocok",
+      votedAt: now,
+    });
+  });
+
+  // Non-Super Admin cannot delete notifications, agendas, or polls
+  await assertFails(anggotaDb.collection("notifications").doc("notif_1").delete());
+  await assertFails(sekreDb.collection("notifications").doc("notif_1").delete());
+  await assertFails(sekreDb.collection("agendas").doc("ag_x").delete());
+  await assertFails(ketuaDb.collection("agendas").doc("ag_x").delete());
+  await assertFails(sekreDb.collection("polls").doc("poll_x").delete());
+  await assertFails(ketuaDb.collection("polls").doc("poll_x").delete());
+
+  // Super Admin can delete notification, subcollections, agenda, and poll
+  await assertSucceeds(superDb.collection("notifications").doc("notif_1").delete());
+  await assertSucceeds(superDb.collection("agendas").doc("ag_x").collection("attendances").doc(ANGGOTA_UID).delete());
+  await assertSucceeds(superDb.collection("agendas").doc("ag_x").delete());
+  await assertSucceeds(superDb.collection("polls").doc("poll_x").collection("votes").doc(ANGGOTA_UID).delete());
+  await assertSucceeds(superDb.collection("polls").doc("poll_x").delete());
+});
+
+

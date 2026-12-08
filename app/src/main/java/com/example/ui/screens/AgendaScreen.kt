@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventNote
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -107,6 +109,7 @@ fun AgendaScreen(
     ) -> Unit,
     onToggleQrActive: (Agenda, Boolean) -> Unit,
     onRegenerateQrToken: (Agenda) -> Unit,
+    onDeleteAgenda: (Agenda, onSuccess: () -> Unit) -> Unit,
     onOpenRoster: (Agenda?) -> Unit,
     onUpdateManualAttendance: (
         agenda: Agenda,
@@ -129,6 +132,10 @@ fun AgendaScreen(
         requirePasswordChange: Boolean,
         onSuccess: () -> Unit
     ) -> Unit,
+    onDeleteUserAccount: (
+        targetUser: UserProfile,
+        onSuccess: () -> Unit
+    ) -> Unit,
     onSaveAttendanceExport: (ExportFormat, Agenda) -> Unit,
     onShareAttendanceExport: (ExportFormat, Agenda) -> Unit
 ) {
@@ -140,8 +147,10 @@ fun AgendaScreen(
     var showCreateAgendaDialog by remember { mutableStateOf(false) }
     var qrPreviewAgendaId by remember { mutableStateOf<String?>(null) }
     var exportAgenda by remember { mutableStateOf<Agenda?>(null) }
+    var deletingAgenda by remember { mutableStateOf<Agenda?>(null) }
     var showCreateUserDialog by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<UserProfile?>(null) }
+    var deletingUser by remember { mutableStateOf<UserProfile?>(null) }
 
     val agendas = (agendasState as? UiState.Success)?.data ?: emptyList()
     val qrPreviewAgenda = agendas.firstOrNull { it.id == qrPreviewAgendaId }
@@ -229,9 +238,11 @@ fun AgendaScreen(
                                     agenda = agenda,
                                     canManageQr = role.canManageAgendasAndQr,
                                     canEditRoster = role.canEditManualAttendance,
+                                    canDelete = role.canDeleteAgendas,
                                     onShowQr = { qrPreviewAgendaId = agenda.id },
                                     onOpenRoster = { onOpenRoster(agenda) },
-                                    onOpenExport = { exportAgenda = agenda }
+                                    onOpenExport = { exportAgenda = agenda },
+                                    onDelete = { deletingAgenda = agenda }
                                 )
                             }
                         }
@@ -276,10 +287,14 @@ fun AgendaScreen(
                         }
                         is UiState.Success -> {
                             items(allUsersState.data, key = { it.id }) { user ->
+                                val isSelf = user.id == profile.id
+                                val canDeleteUser = !isSelf && user.parsedRole != UserRole.SUPER_ADMIN
                                 UserAdminCard(
                                     user = user,
-                                    isSelf = user.id == profile.id,
-                                    onEdit = { editingUser = user }
+                                    isSelf = isSelf,
+                                    canDelete = canDeleteUser,
+                                    onEdit = { editingUser = user },
+                                    onDelete = { deletingUser = user }
                                 )
                             }
                         }
@@ -398,13 +413,47 @@ fun AgendaScreen(
     }
 
     editingUser?.let { user ->
+        val canDeleteUser = user.id != profile.id && user.parsedRole != UserRole.SUPER_ADMIN
         EditUserRoleDialog(
             targetUser = user,
+            canDelete = canDeleteUser,
             isBusy = isBusy,
             onDismiss = { editingUser = null },
             onSave = { newRole, active, requirePassChange ->
                 onUpdateUserRoleAndStatus(user, newRole, active, requirePassChange) {
                     editingUser = null
+                }
+            },
+            onRequestDelete = {
+                editingUser = null
+                deletingUser = user
+            }
+        )
+    }
+
+    deletingUser?.let { user ->
+        DeleteUserConfirmationDialog(
+            targetUser = user,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) deletingUser = null },
+            onConfirmDelete = {
+                onDeleteUserAccount(user) {
+                    deletingUser = null
+                }
+            }
+        )
+    }
+
+    deletingAgenda?.let { agenda ->
+        DeleteAgendaConfirmationDialog(
+            agenda = agenda,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) deletingAgenda = null },
+            onConfirmDelete = {
+                onDeleteAgenda(agenda) {
+                    if (qrPreviewAgendaId == agenda.id) qrPreviewAgendaId = null
+                    if (exportAgenda?.id == agenda.id) exportAgenda = null
+                    deletingAgenda = null
                 }
             }
         )
@@ -416,9 +465,11 @@ private fun AgendaCard(
     agenda: Agenda,
     canManageQr: Boolean,
     canEditRoster: Boolean,
+    canDelete: Boolean,
     onShowQr: () -> Unit,
     onOpenRoster: () -> Unit,
-    onOpenExport: () -> Unit
+    onOpenExport: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
     Surface(
@@ -446,20 +497,36 @@ private fun AgendaCard(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     modifier = Modifier.weight(1f)
                 )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (agenda.qrActive) {
-                        bamperColors.income.copy(alpha = if (bamperColors.isDark) 0.16f else 0.12f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (agenda.qrActive) {
+                            bamperColors.income.copy(alpha = if (bamperColors.isDark) 0.16f else 0.12f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ) {
+                        Text(
+                            text = if (agenda.qrActive) "QR Aktif" else "QR Ditutup",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (agenda.qrActive) bamperColors.income else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
-                ) {
-                    Text(
-                        text = if (agenda.qrActive) "QR Aktif" else "QR Ditutup",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (agenda.qrActive) bamperColors.income else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    if (canDelete) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_agenda_button_${agenda.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus agenda ${agenda.title}",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
             }
 
@@ -922,7 +989,9 @@ private fun CreateAgendaDialog(
 private fun UserAdminCard(
     user: UserProfile,
     isSelf: Boolean,
-    onEdit: () -> Unit
+    canDelete: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
     Surface(
@@ -980,8 +1049,27 @@ private fun UserAdminCard(
                 }
             }
             if (!isSelf) {
-                IconButton(onClick = onEdit, modifier = Modifier.minimumInteractiveComponentSize()) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("edit_user_button_${user.username}")
+                ) {
                     Icon(Icons.Filled.Edit, contentDescription = "Edit hak akses ${user.fullName}")
+                }
+            }
+            if (canDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("delete_user_button_${user.username}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = "Hapus akun ${user.fullName}",
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }
@@ -1106,9 +1194,11 @@ private fun CreateUserDialog(
 @Composable
 private fun EditUserRoleDialog(
     targetUser: UserProfile,
+    canDelete: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (UserRole, Boolean, Boolean) -> Unit
+    onSave: (UserRole, Boolean, Boolean) -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     var selectedRole by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.parsedRole) }
     var active by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.active) }
@@ -1150,6 +1240,29 @@ private fun EditUserRoleDialog(
                     Text("Wajib ganti password", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = requirePassChange, onCheckedChange = { requirePassChange = it })
                 }
+                if (canDelete) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedButton(
+                        onClick = onRequestDelete,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_dialog_delete_user_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Hapus Akun Permanen")
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1160,6 +1273,115 @@ private fun EditUserRoleDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun DeleteUserConfirmationDialog(
+    targetUser: UserProfile,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Hapus Akun Permanen?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Anda akan menghapus akun ${targetUser.fullName} (@${targetUser.username}) dengan peran ${targetUser.parsedRole.labelId}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Semua data milik akun ini akan ikut dihapus permanen: profil, pemetaan username, seluruh catatan presensi rapat, suara polling, transaksi kas yang dicatat oleh akun ini, serta pengumuman dan notifikasi buatannya.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Tindakan ini tidak dapat dibatalkan.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_user_button")
+            ) {
+                Text(if (isBusy) "Menghapus..." else "Hapus Permanen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+private fun DeleteAgendaConfirmationDialog(
+    agenda: Agenda,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Hapus Agenda Permanen?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = agenda.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Agenda rapat, kode QR presensi, seluruh catatan kehadiran anggota pada rapat ini, serta notifikasinya akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_agenda_button")
+            ) {
+                Text(if (isBusy) "Menghapus..." else "Hapus Permanen")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
         }
     )
 }

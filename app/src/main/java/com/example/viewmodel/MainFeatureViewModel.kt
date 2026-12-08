@@ -155,11 +155,14 @@ class MainFeatureViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    val notificationsState: StateFlow<UiState<List<AppNotification>>> = pollRepository.observeNotifications()
-        .map<List<AppNotification>, UiState<List<AppNotification>>> { list ->
-            triggerLocalAlertsForFreshNotifications(list)
-            UiState.Success(list)
-        }
+    val notificationsState: StateFlow<UiState<List<AppNotification>>> = combine(
+        pollRepository.observeNotifications(),
+        preferencesRepository.dismissedNotificationIdsFlow(currentUserId)
+    ) { list, dismissedIds ->
+        val visible = list.filter { it.id !in dismissedIds }
+        triggerLocalAlertsForFreshNotifications(visible)
+        UiState.Success(visible) as UiState<List<AppNotification>>
+    }
         .catch { error -> emit(unwrapFirestoreError(error, "Gagal memuat notifikasi")) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
@@ -365,6 +368,28 @@ class MainFeatureViewModel(
         }
     }
 
+    fun deleteAgenda(
+        agenda: Agenda,
+        actor: UserProfile,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            agendaRepository.deleteAgenda(agenda, actor)
+                .onSuccess {
+                    if (_selectedAgendaForRoster.value?.id == agenda.id) {
+                        _selectedAgendaForRoster.value = null
+                    }
+                    _snackbarMessage.value = "Agenda '${agenda.title}' dihapus permanen."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus agenda."
+                }
+            _actionBusy.value = false
+        }
+    }
+
     // --- Open Polls ---
     fun selectPollForDetail(poll: Poll?) {
         _selectedPollForDetail.value = poll
@@ -422,6 +447,68 @@ class MainFeatureViewModel(
                     _snackbarMessage.value = err.message ?: "Gagal mengirim suara."
                 }
             _actionBusy.value = false
+        }
+    }
+
+    fun deletePoll(
+        poll: Poll,
+        actor: UserProfile,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            pollRepository.deletePoll(poll, actor)
+                .onSuccess {
+                    if (_selectedPollForDetail.value?.id == poll.id) {
+                        _selectedPollForDetail.value = null
+                    }
+                    _snackbarMessage.value = "Polling dihapus permanen."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus polling."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    // --- Notifications ---
+    fun removeNotification(notification: AppNotification, actor: UserProfile) {
+        viewModelScope.launch {
+            if (actor.parsedRole.canDeleteNotificationsPermanently) {
+                pollRepository.deleteNotification(notification, actor)
+                    .onSuccess { _snackbarMessage.value = "Notifikasi dihapus permanen." }
+                    .onFailure { err -> _snackbarMessage.value = err.message ?: "Gagal menghapus notifikasi." }
+            } else {
+                preferencesRepository.dismissNotifications(actor.id, listOf(notification.id))
+                _snackbarMessage.value = "Notifikasi disembunyikan."
+            }
+        }
+    }
+
+    fun clearAllNotifications(
+        notifications: List<AppNotification>,
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (notifications.isEmpty()) return
+        viewModelScope.launch {
+            if (actor.parsedRole.canDeleteNotificationsPermanently) {
+                _actionBusy.value = true
+                pollRepository.deleteNotificationsBatch(notifications, actor)
+                    .onSuccess { count ->
+                        _snackbarMessage.value = "Semua notifikasi ($count) dihapus permanen."
+                        onSuccess()
+                    }
+                    .onFailure { err ->
+                        _snackbarMessage.value = err.message ?: "Gagal membersihkan notifikasi."
+                    }
+                _actionBusy.value = false
+            } else {
+                preferencesRepository.dismissNotifications(actor.id, notifications.map { it.id })
+                _snackbarMessage.value = "Semua notifikasi dibersihkan dari tampilan Anda."
+                onSuccess()
+            }
         }
     }
 
@@ -509,6 +596,25 @@ class MainFeatureViewModel(
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = err.message ?: "Gagal memperbarui akun."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun deleteUserAccount(
+        targetUser: UserProfile,
+        actor: UserProfile,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.deleteUserAccount(targetUser, actor)
+                .onSuccess { summaryMsg ->
+                    _snackbarMessage.value = summaryMsg
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus akun pengguna."
                 }
             _actionBusy.value = false
         }

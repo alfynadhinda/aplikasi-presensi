@@ -20,6 +20,9 @@ enum class UserRole(val labelId: String, val badgeDesc: String) {
     val canManagePolls: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
     val canViewAuditLogs: Boolean get() = this == SUPER_ADMIN
     val canCreateAnnouncements: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS || this == BENDAHARA
+    val canDeletePolls: Boolean get() = this == SUPER_ADMIN
+    val canDeleteAgendas: Boolean get() = this == SUPER_ADMIN
+    val canDeleteNotificationsPermanently: Boolean get() = this == SUPER_ADMIN
     val canScanQrForSelf: Boolean get() = this != SUPER_ADMIN
 
     companion object {

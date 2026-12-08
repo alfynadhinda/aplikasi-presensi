@@ -398,7 +398,7 @@ class AuthRepository(
                     code == "ERROR_USER_NOT_FOUND" ->
                     "Username atau password tidak sesuai."
                 code == "ERROR_EMAIL_ALREADY_IN_USE" ->
-                    "Username tersebut sudah digunakan oleh akun lain."
+                    "Username tersebut sudah terdaftar di sistem autentikasi (gunakan username lain atau bersihkan di Firebase Auth)."
                 code == "ERROR_WEAK_PASSWORD" ->
                     "Password terlalu lemah. Gunakan minimal 6 karakter."
                 code == "ERROR_REQUIRES_RECENT_LOGIN" ->

@@ -10,6 +10,7 @@ import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -463,6 +464,63 @@ class AgendaAttendanceRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAgenda(agenda: Agenda, actor: UserProfile): Result<Unit> {
+        var path = "agendas/${agenda.id}"
+        return try {
+            val uid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole.canDeleteAgendas) {
+                "Hanya Super Admin yang dapat menghapus agenda rapat."
+            }
+            val agendaRef = db.collection("agendas").document(agenda.id)
+
+            path = "agendas/${agenda.id}/attendances"
+            val attSnap = agendaRef.collection("attendances").get().await()
+            commitDeletesInChunks(attSnap.documents.map { it.reference })
+
+            path = "notifications"
+            val notifSnap = db.collection("notifications")
+                .whereEqualTo("referenceId", agenda.id)
+                .get()
+                .await()
+            val agendaNotifRefs = notifSnap.documents
+                .filter { it.getString("category") == NotificationCategory.AGENDA.name }
+                .map { it.reference }
+            commitDeletesInChunks(agendaNotifRefs)
+
+            path = "agendas/${agenda.id}"
+            val batch = db.batch()
+            batch.delete(agendaRef)
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to uid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "DELETE_AGENDA",
+                    "targetSummary" to "Hapus agenda '${agenda.title}' (${attSnap.size()} catatan presensi)".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun commitDeletesInChunks(refs: List<DocumentReference>) {
+        if (refs.isEmpty()) return
+        refs.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
         }
     }
 

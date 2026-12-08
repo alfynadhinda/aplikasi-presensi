@@ -43,4 +43,20 @@ class PreferencesRepository(private val context: Context) {
             prefs[lastNotifiedMillisKey] = nowMillis
         }
     }
+
+    private fun dismissedNotifKey(uid: String) = stringSetPreferencesKey("dismissed_notifs_$uid")
+
+    fun dismissedNotificationIdsFlow(uid: String): Flow<Set<String>> =
+        context.bamperDataStore.data.map { prefs ->
+            prefs[dismissedNotifKey(uid)] ?: emptySet()
+        }
+
+    suspend fun dismissNotifications(uid: String, ids: Collection<String>) {
+        if (uid.isBlank() || ids.isEmpty()) return
+        context.bamperDataStore.edit { prefs ->
+            val key = dismissedNotifKey(uid)
+            val current = prefs[key] ?: emptySet()
+            prefs[key] = (current + ids).toList().takeLast(300).toSet()
+        }
+    }
 }

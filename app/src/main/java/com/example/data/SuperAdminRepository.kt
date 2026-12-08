@@ -1,9 +1,12 @@
 package com.example.data
 
+import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
+import com.example.model.TransactionType
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -97,7 +100,7 @@ class SuperAdminRepository(
                     "actorName" to actor.fullName,
                     "actorRole" to actor.role,
                     "action" to "CHANGE_ROLE",
-                    "targetSummary" to "Update @${targetUser.username}: role=${newRole.labelId}, aktif=$active, wajibGantiPass=$requirePasswordChange",
+                    "targetSummary" to "Update @${targetUser.username}: role=${newRole.labelId}, aktif=$active, wajibGantiPass=$requirePasswordChange".take(240),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -108,6 +111,203 @@ class SuperAdminRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserAccount(
+        targetUser: UserProfile,
+        actor: UserProfile
+    ): Result<String> {
+        var currentPath = "users/${targetUser.id}"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak menghapus akun pengguna."
+            }
+            if (targetUser.id == adminUid) {
+                return Result.failure(IllegalStateException("Tidak dapat menghapus akun Anda sendiri."))
+            }
+            if (targetUser.parsedRole == UserRole.SUPER_ADMIN) {
+                return Result.failure(IllegalStateException("Akun dengan peran Super Admin tidak dapat dihapus."))
+            }
+            if (targetUser.id.isBlank() || targetUser.username.isBlank()) {
+                return Result.failure(IllegalArgumentException("Data akun tidak valid."))
+            }
+
+            // 1. Delete user's attendance entries across all agendas and adjust HADIR counts atomically
+            currentPath = "agendas"
+            val agendasSnap = db.collection("agendas").get().await()
+            var deletedAttendances = 0
+            val nonHadirAttendanceRefs = mutableListOf<DocumentReference>()
+            for (agendaDoc in agendasSnap.documents) {
+                val attendanceRef = agendaDoc.reference.collection("attendances").document(targetUser.id)
+                val attendanceSnap = attendanceRef.get().await()
+                if (!attendanceSnap.exists()) continue
+
+                if (attendanceSnap.getString("status") == AttendanceStatus.HADIR.name) {
+                    db.runTransaction { tx ->
+                        val agSnap = tx.get(agendaDoc.reference)
+                        val attSnap = tx.get(attendanceRef)
+                        if (attSnap.exists()) {
+                            tx.delete(attendanceRef)
+                            if (agSnap.exists()) {
+                                val wasHadir = attSnap.getString("status") == AttendanceStatus.HADIR.name
+                                if (wasHadir) {
+                                    val newCount = ((agSnap.getLong("attendanceCount") ?: 0L) - 1L).coerceAtLeast(0L)
+                                    tx.update(
+                                        agendaDoc.reference,
+                                        mapOf(
+                                            "attendanceCount" to newCount,
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }.await()
+                } else {
+                    nonHadirAttendanceRefs.add(attendanceRef)
+                }
+                deletedAttendances++
+            }
+            commitDeletesInChunks(nonHadirAttendanceRefs)
+
+            // 2. Delete user's poll votes across all polls and adjust vote totals atomically
+            currentPath = "polls"
+            val pollsSnap = db.collection("polls").get().await()
+            var deletedVotes = 0
+            for (pollDoc in pollsSnap.documents) {
+                val voteRef = pollDoc.reference.collection("votes").document(targetUser.id)
+                val voteCheck = voteRef.get().await()
+                if (!voteCheck.exists()) continue
+
+                db.runTransaction { tx ->
+                    val pollSnap = tx.get(pollDoc.reference)
+                    val voteSnap = tx.get(voteRef)
+                    if (!voteSnap.exists()) return@runTransaction
+
+                    val chosenOptionId = voteSnap.getString("optionId").orEmpty()
+                    tx.delete(voteRef)
+
+                    if (pollSnap.exists()) {
+                        @Suppress("UNCHECKED_CAST")
+                        val rawOptions = pollSnap.get("options") as? List<Map<String, Any?>> ?: emptyList()
+                        val updatedOptions = rawOptions.map { item ->
+                            val optId = item["id"] as? String ?: ""
+                            val label = item["label"] as? String ?: ""
+                            val count = (item["voteCount"] as? Number)?.toLong() ?: 0L
+                            val nextCount = if (optId == chosenOptionId) (count - 1L).coerceAtLeast(0L) else count
+                            mapOf("id" to optId, "label" to label, "voteCount" to nextCount)
+                        }
+                        val nextTotal = ((pollSnap.getLong("totalVotes") ?: 0L) - 1L).coerceAtLeast(0L)
+                        tx.update(
+                            pollDoc.reference,
+                            mapOf(
+                                "options" to updatedOptions,
+                                "totalVotes" to nextTotal,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }.await()
+                deletedVotes++
+            }
+
+            // 3. Delete all finance transactions recorded by target user & adjust finance_summary/overview
+            currentPath = "transactions"
+            val txSnap = db.collection("transactions")
+                .whereEqualTo("recordedByUid", targetUser.id)
+                .get()
+                .await()
+            var removedIncome = 0L
+            var removedExpense = 0L
+            val txRefs = txSnap.documents.map { doc ->
+                val amount = (doc.getLong("amount") ?: 0L).coerceAtLeast(0L)
+                when (TransactionType.fromRaw(doc.getString("type"))) {
+                    TransactionType.INCOME -> removedIncome += amount
+                    TransactionType.EXPENSE -> removedExpense += amount
+                }
+                doc.reference
+            }
+            val deletedTransactions = txRefs.size
+            if (txRefs.isNotEmpty()) {
+                commitDeletesInChunks(txRefs)
+                currentPath = "finance_summary/overview"
+                val summaryRef = db.collection("finance_summary").document("overview")
+                db.runTransaction { tx ->
+                    val summarySnap = tx.get(summaryRef)
+                    if (!summarySnap.exists()) return@runTransaction
+                    val nextIncome = ((summarySnap.getLong("totalIncome") ?: 0L) - removedIncome).coerceAtLeast(0L)
+                    val nextExpense = ((summarySnap.getLong("totalExpense") ?: 0L) - removedExpense).coerceAtLeast(0L)
+                    val nextCount = ((summarySnap.getLong("transactionCount") ?: 0L) - deletedTransactions.toLong()).coerceAtLeast(0L)
+                    tx.set(
+                        summaryRef,
+                        mapOf(
+                            "totalIncome" to nextIncome,
+                            "totalExpense" to nextExpense,
+                            "balance" to (nextIncome - nextExpense),
+                            "transactionCount" to nextCount,
+                            "updatedByUid" to adminUid,
+                            "updatedByName" to actor.fullName,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }.await()
+            }
+
+            // 4. Delete announcements and notifications created by target user
+            currentPath = "announcements"
+            val annSnap = db.collection("announcements")
+                .whereEqualTo("authorUid", targetUser.id)
+                .get()
+                .await()
+            val deletedAnnouncements = annSnap.size()
+            commitDeletesInChunks(annSnap.documents.map { it.reference })
+
+            currentPath = "notifications"
+            val notifSnap = db.collection("notifications")
+                .whereEqualTo("createdByUid", targetUser.id)
+                .get()
+                .await()
+            val deletedNotifications = notifSnap.size()
+            commitDeletesInChunks(notifSnap.documents.map { it.reference })
+
+            // 5. Finally delete user profile, username mapping, and write immutable audit log
+            currentPath = "users/${targetUser.id}"
+            val finalBatch = db.batch()
+            finalBatch.delete(db.collection("users").document(targetUser.id))
+            finalBatch.delete(db.collection("usernames").document(targetUser.username))
+            finalBatch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to adminUid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "DELETE_USER",
+                    "targetSummary" to "Hapus akun @${targetUser.username} (${targetUser.parsedRole.labelId}) + presensi=$deletedAttendances, kas=$deletedTransactions, vote=$deletedVotes, info=${deletedAnnouncements + deletedNotifications}".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            finalBatch.commit().await()
+
+            Result.success(
+                "Akun @${targetUser.username} dan seluruh data terkait berhasil dihapus."
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun commitDeletesInChunks(refs: List<DocumentReference>) {
+        if (refs.isEmpty()) return
+        refs.chunked(350).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { ref -> batch.delete(ref) }
+            batch.commit().await()
         }
     }
 }

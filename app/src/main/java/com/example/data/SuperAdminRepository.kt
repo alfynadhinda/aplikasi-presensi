@@ -2,6 +2,8 @@ package com.example.data
 
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
+import com.example.model.PasswordResetRequest
+import com.example.model.ResetRequestStatus
 import com.example.model.TransactionType
 import com.example.model.UserProfile
 import com.example.model.UserRole
@@ -56,6 +58,25 @@ class SuperAdminRepository(
                 if (fsError == null && error is CancellationException) throw error
                 if (auth.currentUser != null) {
                     handleFirestoreError(fsError ?: error, OperationType.LIST, "audit_logs")
+                }
+                throw error
+            }
+
+    fun observePasswordResetRequests(limitCount: Long = 50): Flow<List<PasswordResetRequest>> =
+        db.collection("password_reset_requests")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(limitCount)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(PasswordResetRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                if (auth.currentUser != null) {
+                    handleFirestoreError(fsError ?: error, OperationType.LIST, "password_reset_requests")
                 }
                 throw error
             }
@@ -273,6 +294,13 @@ class SuperAdminRepository(
             val deletedNotifications = notifSnap.size()
             commitDeletesInChunks(notifSnap.documents.map { it.reference })
 
+            currentPath = "password_reset_requests"
+            val resetSnap = db.collection("password_reset_requests")
+                .whereEqualTo("username", targetUser.username)
+                .get()
+                .await()
+            commitDeletesInChunks(resetSnap.documents.map { it.reference })
+
             // 5. Finally delete user profile, username mapping, and write immutable audit log
             currentPath = "users/${targetUser.id}"
             val finalBatch = db.batch()
@@ -298,6 +326,124 @@ class SuperAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, currentPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolvePasswordResetRequest(
+        request: PasswordResetRequest,
+        actor: UserProfile
+    ): Result<Unit> {
+        val path = "password_reset_requests/${request.id}"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak menindaklanjuti permintaan reset password."
+            }
+            require(request.id.isNotBlank()) { "ID permintaan tidak valid." }
+
+            val batch = db.batch()
+            batch.update(
+                db.collection("password_reset_requests").document(request.id),
+                mapOf(
+                    "status" to ResetRequestStatus.RESOLVED.name,
+                    "resolvedByUid" to adminUid,
+                    "resolvedByName" to actor.fullName,
+                    "resolvedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to adminUid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "RESOLVE_RESET",
+                    "targetSummary" to "Selesaikan permintaan reset password @${request.username} (${request.requesterName})".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePasswordResetRequest(
+        request: PasswordResetRequest,
+        actor: UserProfile
+    ): Result<Unit> {
+        val path = "password_reset_requests/${request.id}"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak menghapus permintaan reset password."
+            }
+            require(request.id.isNotBlank()) { "ID permintaan tidak valid." }
+
+            db.collection("password_reset_requests").document(request.id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAuditLog(
+        log: AuditLog,
+        actor: UserProfile
+    ): Result<Unit> {
+        val path = "audit_logs/${log.id}"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak menghapus audit log."
+            }
+            require(log.id.isNotBlank()) { "ID catatan audit tidak valid." }
+
+            db.collection("audit_logs").document(log.id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAuditLogsBatch(
+        logs: List<AuditLog>,
+        actor: UserProfile
+    ): Result<Int> {
+        val path = "audit_logs"
+        return try {
+            auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak membersihkan audit log."
+            }
+            if (logs.isEmpty()) return Result.success(0)
+
+            val refs = logs.mapNotNull { item ->
+                item.id.takeIf { it.isNotBlank() }?.let { id ->
+                    db.collection("audit_logs").document(id)
+                }
+            }
+            commitDeletesInChunks(refs)
+            Result.success(refs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

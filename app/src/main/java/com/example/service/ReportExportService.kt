@@ -15,6 +15,7 @@ import com.example.R
 import com.example.model.Agenda
 import com.example.model.AttendanceMethod
 import com.example.model.AttendanceStatus
+import com.example.model.AuditLog
 import com.example.model.FinanceSummary
 import com.example.model.FinanceTransaction
 import com.example.model.RosterAttendanceItem
@@ -122,6 +123,29 @@ class ReportExportService(private val context: Context) {
         runCatching {
             val file = createExportFile("Rekap_Presensi_BAMPER08_${System.currentTimeMillis()}.csv")
             FileOutputStream(file).use { writeAttendanceCsvStream(it, agenda, roster) }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+    }
+
+    suspend fun writeAuditLogsPdfToUri(
+        uri: Uri,
+        logs: List<AuditLog>,
+        filterLabel: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Gagal membuka file tujuan.")
+            out.use { writeAuditLogsPdfStream(it, logs, filterLabel) }
+        }
+    }
+
+    suspend fun createShareableAuditLogsPdf(
+        logs: List<AuditLog>,
+        filterLabel: String
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = createExportFile("Audit_Log_BAMPER08_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(file).use { writeAuditLogsPdfStream(it, logs, filterLabel) }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
     }
@@ -363,6 +387,154 @@ class ReportExportService(private val context: Context) {
         doc.writeTo(output)
         doc.close()
         logoBitmap?.recycle()
+    }
+
+    private fun writeAuditLogsPdfStream(
+        output: OutputStream,
+        logs: List<AuditLog>,
+        filterLabel: String
+    ) {
+        val doc = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 36f
+
+        val logoBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.logo_bamper08)
+        var pageNumber = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        var canvas = page.canvas
+
+        val printTime = formatDateTime(System.currentTimeMillis())
+        var y = drawOfficialLetterhead(
+            canvas = canvas,
+            pageWidth = pageWidth,
+            margin = margin,
+            logo = logoBitmap,
+            reportTitle = "LAPORAN AUDIT LOG AKTIVITAS",
+            subtitle = "Kategori: $filterLabel • Dicetak: $printTime"
+        )
+
+        val summaryPaint = Paint().apply { color = Color.parseColor("#F1F4F6") }
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#C7A37B")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        canvas.drawRoundRect(margin, y, pageWidth - margin, y + 48f, 8f, 8f, summaryPaint)
+        canvas.drawRoundRect(margin, y, pageWidth - margin, y + 48f, 8f, 8f, borderPaint)
+
+        val statPaint = Paint().apply {
+            color = Color.parseColor("#232736")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(
+            "Filter Aktif: $filterLabel   |   Total Catatan: ${logs.size}   |   Tanggal Cetak: $printTime",
+            margin + 14f,
+            y + 28f,
+            statPaint
+        )
+        y += 64f
+
+        val headerBg = Paint().apply { color = Color.parseColor("#232736") }
+        val headerText = Paint().apply {
+            color = Color.WHITE
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val rowText = Paint().apply {
+            color = Color.parseColor("#1E2430")
+            textSize = 8f
+        }
+        val altBg = Paint().apply { color = Color.parseColor("#F7F9FA") }
+
+        fun drawTableHeader(startY: Float): Float {
+            canvas.drawRect(margin, startY, pageWidth - margin, startY + 22f, headerBg)
+            canvas.drawText("Waktu", margin + 6f, startY + 14f, headerText)
+            canvas.drawText("Aksi", margin + 88f, startY + 14f, headerText)
+            canvas.drawText("Pelaku & Peran", margin + 188f, startY + 14f, headerText)
+            canvas.drawText("Ringkasan Aktivitas", margin + 294f, startY + 14f, headerText)
+            return startY + 24f
+        }
+
+        y = drawTableHeader(y)
+
+        if (logs.isEmpty()) {
+            canvas.drawText("Tidak ada catatan audit pada kategori ini.", margin + 8f, y + 18f, rowText)
+        } else {
+            val summaryMaxWidth = (pageWidth - margin) - (margin + 294f) - 6f
+            val actorMaxWidth = 98f
+            logs.forEachIndexed { idx, log ->
+                val summaryLines = wrapPdfText(log.targetSummary.ifBlank { "-" }, rowText, summaryMaxWidth, maxLines = 3)
+                val actorLines = wrapPdfText("${log.actorName} (${log.parsedRole.labelId})", rowText, actorMaxWidth, maxLines = 2)
+                val lineCount = maxOf(summaryLines.size, actorLines.size, 1)
+                val rowHeight = 8f + (lineCount * 11f) + 4f
+
+                if (y + rowHeight > pageHeight - 48f) {
+                    drawPageFooter(canvas, pageWidth, pageHeight, margin, pageNumber)
+                    doc.finishPage(page)
+                    pageNumber += 1
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                    canvas = page.canvas
+                    y = 40f
+                    y = drawTableHeader(y)
+                }
+
+                if (idx % 2 == 1) {
+                    canvas.drawRect(margin, y, pageWidth - margin, y + rowHeight, altBg)
+                }
+
+                val timeStr = formatDateTime(log.createdAt?.toDate()?.time ?: 0L)
+                canvas.drawText(timeStr.take(16), margin + 6f, y + 13f, rowText)
+                canvas.drawText(log.action.take(17), margin + 88f, y + 13f, rowText)
+                actorLines.forEachIndexed { lineIdx, line ->
+                    canvas.drawText(line, margin + 188f, y + 13f + (lineIdx * 11f), rowText)
+                }
+                summaryLines.forEachIndexed { lineIdx, line ->
+                    canvas.drawText(line, margin + 294f, y + 13f + (lineIdx * 11f), rowText)
+                }
+                y += rowHeight
+            }
+        }
+
+        drawPageFooter(canvas, pageWidth, pageHeight, margin, pageNumber)
+        doc.finishPage(page)
+        doc.writeTo(output)
+        doc.close()
+        logoBitmap?.recycle()
+    }
+
+    private fun wrapPdfText(
+        text: String,
+        paint: Paint,
+        maxWidth: Float,
+        maxLines: Int
+    ): List<String> {
+        val clean = text.replace("\r\n", " ").replace("\n", " ").trim()
+        if (clean.isEmpty()) return listOf("-")
+        val words = clean.split(Regex("\\s+"))
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        for (word in words) {
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (paint.measureText(candidate) <= maxWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                if (current.isNotEmpty()) {
+                    lines.add(current.toString())
+                    if (lines.size >= maxLines) break
+                }
+                current = StringBuilder(word)
+            }
+        }
+        if (lines.size < maxLines && current.isNotEmpty()) {
+            lines.add(current.toString())
+        }
+        if (lines.size == maxLines && words.joinToString(" ").length > lines.sumOf { it.length }) {
+            val last = lines.last()
+            lines[lines.lastIndex] = if (last.length > 3) last.dropLast(3) + "..." else "$last..."
+        }
+        return lines.ifEmpty { listOf("-") }
     }
 
     private fun drawOfficialLetterhead(

@@ -42,7 +42,8 @@ class NotificationSyncWorker(
                     notificationId = notif.id.hashCode(),
                     title = notif.title,
                     body = notif.body,
-                    category = notif.parsedCategory
+                    category = notif.parsedCategory,
+                    referenceId = notif.referenceId
                 )
             }
             if (fresh.isNotEmpty()) {
@@ -71,7 +72,8 @@ class AgendaReminderWorker(
             notificationId = ("rem_$agendaId").hashCode(),
             title = "Pengingat Rapat: $title",
             body = "Kegiatan akan segera dimulai di $location. Siapkan diri untuk scan QR presensi!",
-            category = com.example.model.NotificationCategory.AGENDA
+            category = com.example.model.NotificationCategory.AGENDA,
+            referenceId = agendaId
         )
         return Result.success()
     }

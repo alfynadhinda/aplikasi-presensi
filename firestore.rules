@@ -95,8 +95,9 @@ service cloud.firestore {
 
     function isValidUsernameDoc(data) {
       return data.keys().hasAll(['uid', 'active', 'createdAt']) &&
-             data.keys().hasOnly(['uid', 'active', 'createdAt']) &&
+             data.keys().hasOnly(['uid', 'authEmail', 'active', 'createdAt']) &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             (!('authEmail' in data) || (data.authEmail is string && data.authEmail.size() >= 5 && data.authEmail.size() <= 160)) &&
              data.active is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -223,6 +224,19 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
+    function isValidPasswordResetRequest(data) {
+      return data.keys().hasAll(['username', 'requesterName', 'contactOrNote', 'status', 'createdAt']) &&
+             data.keys().hasOnly(['username', 'requesterName', 'contactOrNote', 'status', 'resolvedByUid', 'resolvedByName', 'createdAt', 'resolvedAt']) &&
+             isValidUsernameStr(data.username) &&
+             data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 80 &&
+             data.contactOrNote is string && data.contactOrNote.size() <= 200 &&
+             data.status in ['PENDING', 'RESOLVED'] &&
+             (!('resolvedByUid' in data) || (data.resolvedByUid is string && data.resolvedByUid.size() >= 1 && data.resolvedByUid.size() <= 128)) &&
+             (!('resolvedByName' in data) || (data.resolvedByName is string && data.resolvedByName.size() >= 2 && data.resolvedByName.size() <= 80)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('resolvedAt' in data) || (data.resolvedAt is timestamp && data.resolvedAt <= request.time));
+    }
+
     // --- Collection Rules ---
 
     // 1. System Bootstrap Lock
@@ -277,13 +291,12 @@ service cloud.firestore {
 
     // 3. Username Uniqueness Mapping
     match /usernames/{username} {
-      allow get: if isSignedIn() && isValidUsernameStr(username);
+      allow get: if isValidUsernameStr(username);
       allow list: if false;
       allow create: if isSignedIn() && isValidUsernameStr(username) && isValidUsernameDoc(incoming()) &&
                        (isSuperAdmin() || (!isBootstrapped() && incoming().uid == request.auth.uid));
       allow update: if isSignedIn() && isValidUsernameStr(username) && isSuperAdmin() &&
                        isValidUsernameDoc(incoming()) &&
-                       incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt;
       allow delete: if isSignedIn() && isValidUsernameStr(username) && isSuperAdmin();
     }
@@ -330,7 +343,9 @@ service cloud.firestore {
           // Manual attendance creation by Sekretaris / Ketua / Super Admin
           (isAgendaManager() &&
            incoming().method == 'MANUAL_ADMIN' &&
-           incoming().editedByUid == request.auth.uid)
+           incoming().editedByUid == request.auth.uid) ||
+          // UID migration during Super Admin in-app password reset
+          isSuperAdmin()
         );
 
         allow update: if isValidId(agendaId) && isValidId(memberUid) && isAgendaManager() &&
@@ -385,12 +400,18 @@ service cloud.firestore {
         // Sekretaris / Ketua / Super Admin manage poll
         (isAgendaManager() &&
          incoming().diff(existing()).affectedKeys().hasOnly(['question', 'description', 'options', 'totalVotes', 'active', 'allowComments', 'updatedAt'])) ||
-        // Any active user atomic vote (+1 totalVotes paired with /votes/{uid} creation)
+        // Any active user atomic initial vote (+1 totalVotes paired with /votes/{uid} creation)
         (existing().active == true &&
          incoming().totalVotes == existing().totalVotes + 1 &&
          !exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
          existsAfter(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['options', 'totalVotes', 'updatedAt']))
+         incoming().diff(existing()).affectedKeys().hasOnly(['options', 'totalVotes', 'updatedAt'])) ||
+        // Any active user changing own vote while poll is active (totalVotes unchanged)
+        (existing().active == true &&
+         exists(/databases/$(database)/documents/polls/$(pollId)/votes/$(request.auth.uid)) &&
+         incoming().totalVotes == existing().totalVotes &&
+         incoming().options.size() == existing().options.size() &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['options', 'updatedAt']))
       );
       allow delete: if isValidId(pollId) && isSuperAdmin();
 
@@ -398,11 +419,21 @@ service cloud.firestore {
         allow get: if isValidId(pollId) && isValidId(voterUid) && isActiveUser();
         allow list: if isValidId(pollId) && isActiveUser();
         allow create: if isValidId(pollId) && isValidId(voterUid) && isActiveUser() &&
-                         request.auth.uid == voterUid &&
                          isValidVote(incoming()) &&
-                         incoming().uid == request.auth.uid &&
-                         get(/databases/$(database)/documents/polls/$(pollId)).data.active == true;
-        allow update: if false;
+                         incoming().uid == voterUid && (
+          (request.auth.uid == voterUid &&
+           get(/databases/$(database)/documents/polls/$(pollId)).data.active == true) ||
+          isSuperAdmin()
+        );
+        allow update: if isValidId(pollId) && isValidId(voterUid) && isActiveUser() &&
+                         request.auth.uid == voterUid &&
+                         get(/databases/$(database)/documents/polls/$(pollId)).data.active == true &&
+                         isValidVote(incoming()) &&
+                         incoming().uid == existing().uid &&
+                         incoming().voterUsername == existing().voterUsername &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['voterName', 'voterRole', 'optionId', 'optionLabel', 'commentText', 'votedAt']) &&
+                         (incoming().optionId == existing().optionId ||
+                          getAfter(/databases/$(database)/documents/polls/$(pollId)).data.options != get(/databases/$(database)/documents/polls/$(pollId)).data.options);
         allow delete: if isValidId(pollId) &&
                          isValidId(voterUid) &&
                          isSuperAdmin();
@@ -418,9 +449,9 @@ service cloud.firestore {
                        incoming().authorUid == request.auth.uid;
       allow update: if isValidId(announcementId) && isActiveUser() &&
                        isValidAnnouncement(incoming()) &&
-                       incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt && (
-        isSuperAdmin() || (isAnnouncementManager() && existing().authorUid == request.auth.uid)
+        isSuperAdmin() ||
+        (isAnnouncementManager() && existing().authorUid == request.auth.uid && incoming().authorUid == existing().authorUid)
       );
       allow delete: if isValidId(announcementId) && isActiveUser() && (
         isSuperAdmin() || (isAnnouncementManager() && existing().authorUid == request.auth.uid)
@@ -438,7 +469,7 @@ service cloud.firestore {
       allow update, delete: if isValidId(notificationId) && isSuperAdmin();
     }
 
-    // 9. Audit Logs (Super Admin read-only)
+    // 9. Audit Logs (Super Admin read & delete)
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isSuperAdmin();
       allow list: if isSuperAdmin();
@@ -446,7 +477,32 @@ service cloud.firestore {
                        (isSuperAdmin() || isAgendaManager() || isFinanceManager() || isAnnouncementManager()) &&
                        isValidAuditLog(incoming()) &&
                        incoming().actorUid == request.auth.uid;
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(logId) && isSuperAdmin();
+    }
+
+    // 10. Password Reset Requests (Unauthenticated create PENDING; Super Admin R/U/D)
+    match /password_reset_requests/{requestId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(requestId) &&
+                       isValidPasswordResetRequest(incoming()) &&
+                       incoming().status == 'PENDING' &&
+                       !('resolvedByUid' in incoming()) &&
+                       !('resolvedByName' in incoming()) &&
+                       !('resolvedAt' in incoming());
+      allow update: if isValidId(requestId) &&
+                       isSuperAdmin() &&
+                       isValidPasswordResetRequest(incoming()) &&
+                       incoming().username == existing().username &&
+                       incoming().requesterName == existing().requesterName &&
+                       incoming().contactOrNote == existing().contactOrNote &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status == 'RESOLVED' &&
+                       incoming().resolvedByUid == request.auth.uid &&
+                       ('resolvedByName' in incoming()) &&
+                       ('resolvedAt' in incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'resolvedByName', 'resolvedAt']);
+      allow delete: if isValidId(requestId) && isSuperAdmin();
     }
   }
 }

@@ -22,6 +22,7 @@ import com.example.model.ExportFormat
 import com.example.model.ExportTarget
 import com.example.model.FinanceSummary
 import com.example.model.FinanceTransaction
+import com.example.model.PasswordResetRequest
 import com.example.model.Poll
 import com.example.model.PollOption
 import com.example.model.PollVote
@@ -58,7 +59,8 @@ data class PendingExportRequest(
     val format: ExportFormat,
     val suggestedFileName: String,
     val filterLabel: String,
-    val agenda: Agenda? = null
+    val agenda: Agenda? = null,
+    val auditLogs: List<AuditLog> = emptyList()
 )
 
 class MainFeatureViewModel(
@@ -143,6 +145,29 @@ class MainFeatureViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    val myPollVotesState: StateFlow<Map<String, PollVote>> = pollsState
+        .flatMapLatest { state ->
+            val polls = (state as? UiState.Success)?.data.orEmpty()
+            if (polls.isEmpty() || currentUserId.isBlank()) {
+                flowOf(emptyMap())
+            } else {
+                combine(
+                    polls.map { poll ->
+                        pollRepository.observeMyVote(poll.id, currentUserId)
+                            .map { vote -> poll.id to vote }
+                    }
+                ) { pairs ->
+                    buildMap {
+                        pairs.forEach { (pollId, vote) ->
+                            if (vote != null) put(pollId, vote)
+                        }
+                    }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     val selectedPollVotesState: StateFlow<UiState<List<PollVote>>> = _selectedPollForDetail
         .flatMapLatest { poll ->
             if (poll == null) {
@@ -197,6 +222,19 @@ class MainFeatureViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val passwordResetRequestsState: StateFlow<UiState<List<PasswordResetRequest>>> = currentProfileFlow
+        .flatMapLatest { profile ->
+            if (profile?.parsedRole?.canManageUsers == true) {
+                superAdminRepository.observePasswordResetRequests()
+                    .map<List<PasswordResetRequest>, UiState<List<PasswordResetRequest>>> { UiState.Success(it) }
+                    .catch { error -> emit(unwrapFirestoreError(error, "Gagal memuat permintaan reset password")) }
+            } else {
+                flowOf<UiState<List<PasswordResetRequest>>>(UiState.Success(emptyList()))
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     init {
         NotificationHelper.ensureChannels(appContext)
         NotificationHelper.schedulePeriodicBackgroundSync(appContext)
@@ -218,7 +256,8 @@ class MainFeatureViewModel(
                     notificationId = notif.id.hashCode(),
                     title = notif.title,
                     body = notif.body,
-                    category = notif.parsedCategory
+                    category = notif.parsedCategory,
+                    referenceId = notif.referenceId
                 )
             }
             if (fresh.isNotEmpty()) {
@@ -438,13 +477,37 @@ class MainFeatureViewModel(
     ) {
         viewModelScope.launch {
             _actionBusy.value = true
-            pollRepository.castVote(pollId, option, commentText, actor)
-                .onSuccess {
-                    _snackbarMessage.value = "Suara dan komentar Anda tercatat."
+            pollRepository.castOrUpdateVote(pollId, option, commentText, actor)
+                .onSuccess { isEdit ->
+                    _snackbarMessage.value = if (isEdit) {
+                        "Pilihan dan komentar polling berhasil diperbarui."
+                    } else {
+                        "Suara dan komentar Anda tercatat."
+                    }
                     onSuccess()
                 }
                 .onFailure { err ->
                     _snackbarMessage.value = err.message ?: "Gagal mengirim suara."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun deletePollVote(
+        poll: Poll,
+        vote: PollVote,
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            pollRepository.deletePollVote(poll, vote, actor)
+                .onSuccess {
+                    _snackbarMessage.value = "Jawaban @${vote.voterUsername} berhasil dihapus."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus jawaban pemilih."
                 }
             _actionBusy.value = false
         }
@@ -620,6 +683,100 @@ class MainFeatureViewModel(
         }
     }
 
+    fun resolvePasswordResetRequest(
+        request: PasswordResetRequest,
+        actor: UserProfile
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.resolvePasswordResetRequest(request, actor)
+                .onSuccess {
+                    _snackbarMessage.value = "Permintaan reset @${request.username} ditandai selesai."
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal memperbarui permintaan reset."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun deletePasswordResetRequest(
+        request: PasswordResetRequest,
+        actor: UserProfile
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.deletePasswordResetRequest(request, actor)
+                .onSuccess {
+                    _snackbarMessage.value = "Permintaan reset @${request.username} dihapus."
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus permintaan reset."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun resetMemberPassword(
+        targetUser: UserProfile,
+        newTemporaryPassword: String,
+        actor: UserProfile,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            authRepository.resetMemberPasswordInApp(targetUser, newTemporaryPassword, actor)
+                .onSuccess {
+                    _snackbarMessage.value =
+                        "Password @${targetUser.username} berhasil direset. Pengguna wajib mengganti sandi saat login berikutnya."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal mereset password pengguna."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun deleteAuditLog(
+        log: AuditLog,
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.deleteAuditLog(log, actor)
+                .onSuccess {
+                    _snackbarMessage.value = "Catatan audit dihapus."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus audit log."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun clearAllAuditLogs(
+        logs: List<AuditLog>,
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (logs.isEmpty()) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.deleteAuditLogsBatch(logs, actor)
+                .onSuccess { count ->
+                    _snackbarMessage.value = "Semua audit log ($count catatan) berhasil dihapus."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal membersihkan audit log."
+                }
+            _actionBusy.value = false
+        }
+    }
+
     // --- PDF & CSV Report Export ---
     fun shareFinanceReport(format: ExportFormat, summary: FinanceSummary) {
         viewModelScope.launch {
@@ -687,6 +844,31 @@ class MainFeatureViewModel(
         )
     }
 
+    fun shareAuditLogsPdf(logs: List<AuditLog>, filterLabel: String) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            exportService.createShareableAuditLogsPdf(logs, filterLabel)
+                .onSuccess { uri ->
+                    _shareUriEvent.value = uri to ExportFormat.PDF.mimeType
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menyiapkan PDF Audit Log."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun requestSaveAuditLogsPdf(logs: List<AuditLog>, filterLabel: String) {
+        val safeFilter = filterLabel.replace(Regex("[^a-zA-Z0-9]+"), "_").take(20)
+        _pendingSafExport.value = PendingExportRequest(
+            target = ExportTarget.AUDIT_LOGS,
+            format = ExportFormat.PDF,
+            suggestedFileName = "Audit_Log_${safeFilter}.pdf",
+            filterLabel = filterLabel,
+            auditLogs = logs
+        )
+    }
+
     fun completeSafExport(uri: Uri, summary: FinanceSummary) {
         val req = _pendingSafExport.value ?: return
         _pendingSafExport.value = null
@@ -720,6 +902,11 @@ class MainFeatureViewModel(
                             }
                             .onFailure { _snackbarMessage.value = it.message ?: "Gagal mengambil data presensi." }
                     }
+                }
+                ExportTarget.AUDIT_LOGS -> {
+                    val res = exportService.writeAuditLogsPdfToUri(uri, req.auditLogs, req.filterLabel)
+                    res.onSuccess { _snackbarMessage.value = "Dokumen PDF Audit Log tersimpan." }
+                        .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan PDF Audit Log." }
                 }
             }
             _actionBusy.value = false

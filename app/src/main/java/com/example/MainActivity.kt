@@ -20,11 +20,17 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -63,12 +71,17 @@ import com.example.data.SuperAdminRepository
 import com.example.model.ExportFormat
 import com.example.model.FinanceSummary
 import com.example.model.MainTab
+import com.example.model.NotificationCategory
+import com.example.model.NotificationDeepLink
 import com.example.model.ThemeMode
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.service.NotificationHelper
 import com.example.service.ReportExportService
 import com.example.ui.components.BamperEmblemImage
+import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.CapsuleDockBar
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.screens.AgendaScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChangePasswordDialog
@@ -79,6 +92,7 @@ import com.example.ui.screens.PollScreen
 import com.example.ui.screens.ScanQrScreen
 import com.example.ui.theme.Bamper08Theme
 import com.example.ui.theme.LocalBamperColors
+import com.example.util.formatDateTime
 import com.example.viewmodel.AuthSessionState
 import com.example.viewmodel.AuthViewModel
 import com.example.viewmodel.ProfileLoadState
@@ -86,9 +100,22 @@ import com.example.viewmodel.MainFeatureViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val systemNotificationDeepLink = MutableStateFlow<NotificationDeepLink?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        NotificationHelper.parseDeepLink(intent)?.let {
+            systemNotificationDeepLink.value = it
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NotificationHelper.parseDeepLink(intent)?.let {
+            systemNotificationDeepLink.value = it
+        }
 
         val appCtx = applicationContext
         val db = FirestoreClientProvider.getDatabase(appCtx)
@@ -109,6 +136,7 @@ class MainActivity : ComponentActivity() {
             val authBusy by authViewModel.authBusy.collectAsStateWithLifecycle()
             val authError by authViewModel.authError.collectAsStateWithLifecycle()
             val passwordChangeMessage by authViewModel.passwordChangeMessage.collectAsStateWithLifecycle()
+            val resetRequestSuccess by authViewModel.resetRequestSuccess.collectAsStateWithLifecycle()
 
             Bamper08Theme(themeMode = themeMode) {
                 Surface(
@@ -130,11 +158,15 @@ class MainActivity : ComponentActivity() {
                                 isBootstrapped = isBootstrapped,
                                 isBusy = authBusy,
                                 errorMessage = authError,
+                                resetRequestSuccessMessage = resetRequestSuccess,
                                 onSignIn = { username, password ->
                                     authViewModel.signIn(username, password)
                                 },
                                 onBootstrapSuperAdmin = { username, fullName, password ->
                                     authViewModel.bootstrapSuperAdmin(username, fullName, password)
+                                },
+                                onSubmitPasswordResetRequest = { username, reqName, contactOrNote, done ->
+                                    authViewModel.submitPasswordResetRequest(username, reqName, contactOrNote, done)
                                 },
                                 onClearError = { authViewModel.clearMessages() }
                             )
@@ -193,6 +225,7 @@ class MainActivity : ComponentActivity() {
                                 }
 
                                 is ProfileLoadState.Ready -> {
+                                    val incomingDeepLink by systemNotificationDeepLink.collectAsStateWithLifecycle()
                                     key(session.uid) {
                                         AuthenticatedPortal(
                                             uid = session.uid,
@@ -203,9 +236,14 @@ class MainActivity : ComponentActivity() {
                                             passwordChangeMessage = passwordChangeMessage,
                                             authRepository = authRepo,
                                             preferencesRepository = prefsRepo,
+                                            externalDeepLink = incomingDeepLink,
+                                            onConsumeExternalDeepLink = { systemNotificationDeepLink.value = null },
                                             onChangeThemeMode = { authViewModel.setThemeMode(it) },
                                             onChangeOwnPassword = { newPass, done ->
                                                 authViewModel.changeOwnPassword(newPass, done)
+                                            },
+                                            onUpdateOwnName = { newName, done ->
+                                                authViewModel.updateOwnName(newName, done)
                                             },
                                             onClearAuthMessages = { authViewModel.clearMessages() },
                                             onSignOut = { authViewModel.signOut() }
@@ -231,8 +269,11 @@ private fun AuthenticatedPortal(
     passwordChangeMessage: String?,
     authRepository: AuthRepository,
     preferencesRepository: PreferencesRepository,
+    externalDeepLink: NotificationDeepLink?,
+    onConsumeExternalDeepLink: () -> Unit,
     onChangeThemeMode: (ThemeMode) -> Unit,
     onChangeOwnPassword: (String, () -> Unit) -> Unit,
+    onUpdateOwnName: (String, () -> Unit) -> Unit,
     onClearAuthMessages: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -271,12 +312,14 @@ private fun AuthenticatedPortal(
     val selectedAgendaForRoster by mainViewModel.selectedAgendaForRoster.collectAsStateWithLifecycle()
     val rosterAttendanceState by mainViewModel.rosterAttendanceState.collectAsStateWithLifecycle()
     val pollsState by mainViewModel.pollsState.collectAsStateWithLifecycle()
+    val myPollVotes by mainViewModel.myPollVotesState.collectAsStateWithLifecycle()
     val selectedPollForDetail by mainViewModel.selectedPollForDetail.collectAsStateWithLifecycle()
     val selectedPollVotesState by mainViewModel.selectedPollVotesState.collectAsStateWithLifecycle()
     val notificationsState by mainViewModel.notificationsState.collectAsStateWithLifecycle()
     val announcementsState by mainViewModel.announcementsState.collectAsStateWithLifecycle()
     val allUsersState by mainViewModel.allUsersState.collectAsStateWithLifecycle()
     val auditLogsState by mainViewModel.auditLogsState.collectAsStateWithLifecycle()
+    val passwordResetRequestsState by mainViewModel.passwordResetRequestsState.collectAsStateWithLifecycle()
     val actionBusy by mainViewModel.actionBusy.collectAsStateWithLifecycle()
     val snackbarMessage by mainViewModel.snackbarMessage.collectAsStateWithLifecycle()
     val scanResultMessage by mainViewModel.scanResultMessage.collectAsStateWithLifecycle()
@@ -286,8 +329,82 @@ private fun AuthenticatedPortal(
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showScanScreen by rememberSaveable { mutableStateOf(false) }
     var showOptionalPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeepLink by remember { mutableStateOf<NotificationDeepLink?>(null) }
+    var focusedAgendaId by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusedAnnouncementId by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusedTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var fallbackNotificationDetail by remember { mutableStateOf<NotificationDeepLink?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(externalDeepLink) {
+        val link = externalDeepLink ?: return@LaunchedEffect
+        pendingDeepLink = link
+        onConsumeExternalDeepLink()
+    }
+
+    LaunchedEffect(
+        pendingDeepLink,
+        agendasState,
+        pollsState,
+        announcementsState,
+        transactionsState
+    ) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        val targetLoaded = when (link.category) {
+            NotificationCategory.AGENDA -> agendasState !is UiState.Loading
+            NotificationCategory.POLL -> pollsState !is UiState.Loading
+            NotificationCategory.ANNOUNCEMENT -> announcementsState !is UiState.Loading
+            NotificationCategory.FINANCE -> transactionsState !is UiState.Loading
+            NotificationCategory.SYSTEM -> true
+        }
+        if (!targetLoaded) return@LaunchedEffect
+
+        showScanScreen = false
+        when (link.category) {
+            NotificationCategory.AGENDA -> {
+                selectedTab = MainTab.AGENDA
+                val agendas = (agendasState as? UiState.Success)?.data ?: emptyList()
+                if (link.referenceId.isNotBlank() && agendas.any { it.id == link.referenceId }) {
+                    focusedAgendaId = link.referenceId
+                } else {
+                    fallbackNotificationDetail = link
+                }
+            }
+            NotificationCategory.POLL -> {
+                selectedTab = MainTab.POLLS
+                val polls = (pollsState as? UiState.Success)?.data ?: emptyList()
+                val match = polls.firstOrNull { it.id == link.referenceId }
+                if (match != null) {
+                    mainViewModel.selectPollForDetail(match)
+                } else {
+                    fallbackNotificationDetail = link
+                }
+            }
+            NotificationCategory.ANNOUNCEMENT -> {
+                selectedTab = MainTab.HOME
+                val announcements = (announcementsState as? UiState.Success)?.data ?: emptyList()
+                if (link.referenceId.isNotBlank() && announcements.any { it.id == link.referenceId }) {
+                    focusedAnnouncementId = link.referenceId
+                } else {
+                    fallbackNotificationDetail = link
+                }
+            }
+            NotificationCategory.FINANCE -> {
+                selectedTab = MainTab.FINANCE
+                val txs = (transactionsState as? UiState.Success)?.data ?: emptyList()
+                if (link.referenceId.isNotBlank() && txs.any { it.id == link.referenceId }) {
+                    focusedTransactionId = link.referenceId
+                } else {
+                    fallbackNotificationDetail = link
+                }
+            }
+            NotificationCategory.SYSTEM -> {
+                fallbackNotificationDetail = link
+            }
+        }
+        pendingDeepLink = null
+    }
 
     // Request POST_NOTIFICATIONS runtime permission on Android 13+
     val notificationPermLauncher = rememberLauncherForActivityResult(
@@ -379,7 +496,9 @@ private fun AuthenticatedPortal(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = 96.dp)
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 104.dp)
                 )
             }
         ) { innerPadding ->
@@ -399,6 +518,7 @@ private fun AuthenticatedPortal(
                         notificationsState = notificationsState,
                         announcementsState = announcementsState,
                         isBusy = actionBusy,
+                        isProfileBusy = authBusy,
                         onNavigateTab = { tab ->
                             if (tab == MainTab.SCAN) {
                                 if (profile.parsedRole.canScanQrForSelf) showScanScreen = true
@@ -415,6 +535,7 @@ private fun AuthenticatedPortal(
                             onClearAuthMessages()
                             showOptionalPasswordDialog = true
                         },
+                        onUpdateOwnName = onUpdateOwnName,
                         onChangeThemeMode = onChangeThemeMode,
                         onCreateAnnouncement = { title, body, pinned, done ->
                             mainViewModel.createAnnouncement(title, body, pinned, profile, done)
@@ -431,6 +552,17 @@ private fun AuthenticatedPortal(
                         onClearAllNotifications = { notifs, done ->
                             mainViewModel.clearAllNotifications(notifs, profile, done)
                         },
+                        onNotificationClick = { notif ->
+                            pendingDeepLink = NotificationDeepLink(
+                                category = notif.parsedCategory,
+                                referenceId = notif.referenceId,
+                                fallbackTitle = notif.title,
+                                fallbackBody = notif.body,
+                                timestampMillis = notif.createdAt?.toDate()?.time ?: 0L
+                            )
+                        },
+                        focusedAnnouncementId = focusedAnnouncementId,
+                        onClearFocusedAnnouncement = { focusedAnnouncementId = null },
                         onSignOut = onSignOut
                     )
 
@@ -448,12 +580,15 @@ private fun AuthenticatedPortal(
                         },
                         onDeleteTransaction = { tx -> mainViewModel.deleteTransaction(tx, profile) },
                         onSaveExport = { format -> mainViewModel.requestSaveFinanceReport(format) },
-                        onShareExport = { format, summary -> mainViewModel.shareFinanceReport(format, summary) }
+                        onShareExport = { format, summary -> mainViewModel.shareFinanceReport(format, summary) },
+                        focusedTransactionId = focusedTransactionId,
+                        onClearFocusedTransaction = { focusedTransactionId = null }
                     )
 
                     MainTab.POLLS -> PollScreen(
                         profile = profile,
                         pollsState = pollsState,
+                        myPollVotes = myPollVotes,
                         selectedPollForDetail = selectedPollForDetail,
                         selectedPollVotesState = selectedPollVotesState,
                         isBusy = actionBusy,
@@ -465,6 +600,9 @@ private fun AuthenticatedPortal(
                         },
                         onDeletePoll = { poll, done ->
                             mainViewModel.deletePoll(poll, profile, done)
+                        },
+                        onDeleteVote = { poll, vote, done ->
+                            mainViewModel.deletePollVote(poll, vote, profile, done)
                         },
                         onCastVote = { pollId, opt, comment, done ->
                             mainViewModel.castVote(pollId, opt, comment, profile, done)
@@ -479,6 +617,7 @@ private fun AuthenticatedPortal(
                         rosterAttendanceState = rosterAttendanceState,
                         allUsersState = allUsersState,
                         auditLogsState = auditLogsState,
+                        passwordResetRequestsState = passwordResetRequestsState,
                         isBusy = actionBusy,
                         onCreateAgenda = { title, desc, loc, millis, qrActive, done ->
                             mainViewModel.createAgenda(title, desc, loc, millis, qrActive, profile, done)
@@ -505,11 +644,37 @@ private fun AuthenticatedPortal(
                         onDeleteUserAccount = { targetUser, done ->
                             mainViewModel.deleteUserAccount(targetUser, profile, done)
                         },
+                        onResetMemberPassword = { targetUser, newTempPass, done ->
+                            mainViewModel.resetMemberPassword(targetUser, newTempPass, profile, done)
+                        },
+                        onResolvePasswordResetRequest = { req ->
+                            mainViewModel.resolvePasswordResetRequest(req, profile)
+                        },
+                        onDeletePasswordResetRequest = { req ->
+                            mainViewModel.deletePasswordResetRequest(req, profile)
+                        },
+                        onDeleteAuditLog = { log, done ->
+                            mainViewModel.deleteAuditLog(log, profile, done)
+                        },
+                        onClearAllAuditLogs = { logs, done ->
+                            mainViewModel.clearAllAuditLogs(logs, profile, done)
+                        },
+                        onSaveAuditLogsPdf = { logs, filterLabel ->
+                            mainViewModel.requestSaveAuditLogsPdf(logs, filterLabel)
+                        },
+                        onShareAuditLogsPdf = { logs, filterLabel ->
+                            mainViewModel.shareAuditLogsPdf(logs, filterLabel)
+                        },
                         onSaveAttendanceExport = { format, agenda ->
                             mainViewModel.requestSaveAttendanceReport(format, agenda)
                         },
                         onShareAttendanceExport = { format, agenda ->
                             mainViewModel.shareAttendanceReport(format, agenda)
+                        },
+                        focusedAgendaId = focusedAgendaId,
+                        onClearFocusedAgenda = { focusedAgendaId = null },
+                        onOpenScanQr = {
+                            if (profile.parsedRole.canScanQrForSelf) showScanScreen = true
                         }
                     )
 
@@ -559,6 +724,63 @@ private fun AuthenticatedPortal(
             }
         )
     }
+
+    fallbackNotificationDetail?.let { detail ->
+        NotificationDetailFallbackDialog(
+            detail = detail,
+            onDismiss = { fallbackNotificationDetail = null }
+        )
+    }
+}
+
+@Composable
+private fun NotificationDetailFallbackDialog(
+    detail: NotificationDeepLink,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Detail Notifikasi") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = detail.category.labelId,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (detail.fallbackTitle.isNotBlank()) {
+                    Text(
+                        text = detail.fallbackTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+                if (detail.timestampMillis > 0L) {
+                    Text(
+                        text = formatDateTime(detail.timestampMillis),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = detail.fallbackBody.ifBlank { "Item informasi terkait telah diperbarui atau dihapus dari daftar." },
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Composable
@@ -683,6 +905,8 @@ private fun CompleteBootstrapRecoveryCard(
                     onValueChange = { fullName = it; localError = null },
                     label = { Text("Nama Lengkap") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 val err = localError ?: errorMessage

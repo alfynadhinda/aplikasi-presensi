@@ -177,12 +177,31 @@ class PollNotificationRepository(
         }
     }
 
-    suspend fun castVote(
+    fun observeMyVote(pollId: String, uid: String): Flow<PollVote?> =
+        db.collection("polls").document(pollId)
+            .collection("votes").document(uid)
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(PollVote::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                if (auth.currentUser != null) {
+                    handleFirestoreError(fsError ?: error, OperationType.GET, "polls/$pollId/votes/$uid")
+                }
+                emit(null)
+            }
+
+    suspend fun castOrUpdateVote(
         pollId: String,
         option: PollOption,
         commentText: String,
         actor: UserProfile
-    ): Result<Unit> {
+    ): Result<Boolean> {
         val path = "polls/$pollId/votes/${actor.id}"
         return try {
             val uid = auth.currentUser?.uid
@@ -191,54 +210,152 @@ class PollNotificationRepository(
             val pollRef = db.collection("polls").document(pollId)
             val voteRef = pollRef.collection("votes").document(uid)
 
-            db.runTransaction { transaction ->
+            val isEdit = db.runTransaction { transaction ->
                 val pollSnap = transaction.get(pollRef)
                 if (!pollSnap.exists()) throw IllegalStateException("Polling tidak ditemukan.")
                 val isActive = pollSnap.getBoolean("active") == true
                 if (!isActive) throw IllegalStateException("Polling ini sudah ditutup.")
 
                 val existingVote = transaction.get(voteRef)
-                if (existingVote.exists()) {
-                    throw IllegalStateException("Anda sudah memberikan suara pada polling ini.")
-                }
+                val editing = existingVote.exists()
+                val oldOptionId = if (editing) existingVote.getString("optionId") ?: "" else ""
 
                 @Suppress("UNCHECKED_CAST")
                 val rawOptions = pollSnap.get("options") as? List<Map<String, Any?>> ?: emptyList()
-                var matched = false
+                var matchedNew = false
+                val updatedOptions = rawOptions.map { item ->
+                    val optId = item["id"] as? String ?: ""
+                    val label = item["label"] as? String ?: ""
+                    var count = (item["voteCount"] as? Number)?.toLong() ?: 0L
+                    if (editing) {
+                        if (optId == oldOptionId && optId != option.id) {
+                            count = (count - 1L).coerceAtLeast(0L)
+                        } else if (optId == option.id && optId != oldOptionId) {
+                            count += 1L
+                        }
+                        if (optId == option.id) matchedNew = true
+                    } else {
+                        if (optId == option.id) {
+                            matchedNew = true
+                            count += 1L
+                        }
+                    }
+                    mapOf("id" to optId, "label" to label, "voteCount" to count)
+                }
+                if (!matchedNew) throw IllegalArgumentException("Opsi pilihan tidak valid.")
+
+                val currentTotal = pollSnap.getLong("totalVotes") ?: 0L
+                val totalVotes = if (editing) currentTotal else currentTotal + 1L
+
+                if (editing) {
+                    transaction.update(
+                        voteRef,
+                        mapOf(
+                            "voterName" to actor.fullName,
+                            "voterRole" to actor.role,
+                            "optionId" to option.id,
+                            "optionLabel" to option.label,
+                            "commentText" to cleanComment,
+                            "votedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    val pollUpdate = mutableMapOf<String, Any>(
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (oldOptionId != option.id) {
+                        pollUpdate["options"] = updatedOptions
+                    }
+                    transaction.update(pollRef, pollUpdate)
+                } else {
+                    transaction.set(
+                        voteRef,
+                        mapOf(
+                            "uid" to uid,
+                            "voterName" to actor.fullName,
+                            "voterUsername" to actor.username,
+                            "voterRole" to actor.role,
+                            "optionId" to option.id,
+                            "optionLabel" to option.label,
+                            "commentText" to cleanComment,
+                            "votedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    transaction.update(
+                        pollRef,
+                        mapOf(
+                            "options" to updatedOptions,
+                            "totalVotes" to totalVotes,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                editing
+            }.await()
+
+            Result.success(isEdit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is IllegalArgumentException && e !is IllegalStateException) {
+                handleFirestoreError(e, OperationType.WRITE, path)
+            }
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePollVote(
+        poll: Poll,
+        vote: PollVote,
+        actor: UserProfile
+    ): Result<Unit> {
+        val path = "polls/${poll.id}/votes/${vote.uid}"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole.canDeletePollVotes) {
+                "Hanya Super Admin yang dapat menghapus jawaban pemilih."
+            }
+            val pollRef = db.collection("polls").document(poll.id)
+            val voteRef = pollRef.collection("votes").document(vote.uid)
+            val auditRef = db.collection("audit_logs").document()
+
+            db.runTransaction { transaction ->
+                val pollSnap = transaction.get(pollRef)
+                if (!pollSnap.exists()) throw IllegalStateException("Polling tidak ditemukan.")
+                val voteSnap = transaction.get(voteRef)
+                if (!voteSnap.exists()) throw IllegalStateException("Jawaban pemilih tidak ditemukan.")
+
+                val targetOptionId = voteSnap.getString("optionId") ?: vote.optionId
+
+                @Suppress("UNCHECKED_CAST")
+                val rawOptions = pollSnap.get("options") as? List<Map<String, Any?>> ?: emptyList()
                 val updatedOptions = rawOptions.map { item ->
                     val optId = item["id"] as? String ?: ""
                     val label = item["label"] as? String ?: ""
                     val count = (item["voteCount"] as? Number)?.toLong() ?: 0L
-                    if (optId == option.id) {
-                        matched = true
-                        mapOf("id" to optId, "label" to label, "voteCount" to (count + 1L))
-                    } else {
-                        mapOf("id" to optId, "label" to label, "voteCount" to count)
-                    }
+                    val newCount = if (optId == targetOptionId) (count - 1L).coerceAtLeast(0L) else count
+                    mapOf("id" to optId, "label" to label, "voteCount" to newCount)
                 }
-                if (!matched) throw IllegalArgumentException("Opsi pilihan tidak valid.")
+                val updatedTotal = ((pollSnap.getLong("totalVotes") ?: 0L) - 1L).coerceAtLeast(0L)
 
-                val totalVotes = (pollSnap.getLong("totalVotes") ?: 0L) + 1L
-
-                transaction.set(
-                    voteRef,
-                    mapOf(
-                        "uid" to uid,
-                        "voterName" to actor.fullName,
-                        "voterUsername" to actor.username,
-                        "voterRole" to actor.role,
-                        "optionId" to option.id,
-                        "optionLabel" to option.label,
-                        "commentText" to cleanComment,
-                        "votedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                transaction.delete(voteRef)
                 transaction.update(
                     pollRef,
                     mapOf(
                         "options" to updatedOptions,
-                        "totalVotes" to totalVotes,
+                        "totalVotes" to updatedTotal,
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                transaction.set(
+                    auditRef,
+                    mapOf(
+                        "actorUid" to adminUid,
+                        "actorName" to actor.fullName,
+                        "actorRole" to actor.role,
+                        "action" to "DELETE_POLL_VOTE",
+                        "targetSummary" to "Hapus jawaban @${vote.voterUsername} (${vote.optionLabel}) di polling '${poll.question}'".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
             }.await()
@@ -248,7 +365,7 @@ class PollNotificationRepository(
             throw e
         } catch (e: Exception) {
             if (e !is IllegalArgumentException && e !is IllegalStateException) {
-                handleFirestoreError(e, OperationType.WRITE, path)
+                handleFirestoreError(e, OperationType.DELETE, path)
             }
             Result.failure(e)
         }

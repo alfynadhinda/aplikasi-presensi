@@ -103,6 +103,9 @@ class AuthViewModel(
     private val _passwordChangeMessage = MutableStateFlow<String?>(null)
     val passwordChangeMessage: StateFlow<String?> = _passwordChangeMessage.asStateFlow()
 
+    private val _resetRequestSuccess = MutableStateFlow<String?>(null)
+    val resetRequestSuccess: StateFlow<String?> = _resetRequestSuccess.asStateFlow()
+
     init {
         refreshBootstrapStatus()
     }
@@ -125,8 +128,34 @@ class AuthViewModel(
         viewModelScope.launch {
             _authBusy.value = true
             _authError.value = null
+            _resetRequestSuccess.value = null
             authRepository.signInWithUsername(username, password)
                 .onFailure { err -> _authError.value = err.message ?: "Login gagal." }
+            _authBusy.value = false
+        }
+    }
+
+    fun submitPasswordResetRequest(
+        username: String,
+        requesterName: String,
+        contactOrNote: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_authBusy.value) return
+        viewModelScope.launch {
+            _authBusy.value = true
+            _authError.value = null
+            _resetRequestSuccess.value = null
+            authRepository.submitPasswordResetRequest(username, requesterName, contactOrNote)
+                .onSuccess {
+                    val cleanUser = AuthRepository.normalizeUsername(username)
+                    _resetRequestSuccess.value =
+                        "Permintaan reset password untuk @$cleanUser terkirim ke Super Admin. Hubungi Super Admin untuk menerima password sementara baru."
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _authError.value = err.message ?: "Gagal mengirim permintaan reset password."
+                }
             _authBusy.value = false
         }
     }
@@ -173,10 +202,15 @@ class AuthViewModel(
     }
 
     fun updateOwnName(newName: String, onSuccess: () -> Unit = {}) {
+        if (_authBusy.value) return
         viewModelScope.launch {
             _authBusy.value = true
+            _authError.value = null
             authRepository.updateOwnName(newName)
-                .onSuccess { onSuccess() }
+                .onSuccess {
+                    _passwordChangeMessage.value = "Nama profil berhasil diperbarui."
+                    onSuccess()
+                }
                 .onFailure { err -> _authError.value = err.message ?: "Gagal memperbarui nama." }
             _authBusy.value = false
         }
@@ -191,6 +225,7 @@ class AuthViewModel(
     fun clearMessages() {
         _authError.value = null
         _passwordChangeMessage.value = null
+        _resetRequestSuccess.value = null
     }
 
     fun signOut() {

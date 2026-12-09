@@ -644,4 +644,328 @@ test("Notifications, Polls, and Agendas deletion: Super Admin only; others denie
   await assertSucceeds(superDb.collection("polls").doc("poll_x").delete());
 });
 
+test("Password Reset Requests: unauthenticated PENDING create allowed; reads/resolve/delete restricted to Super Admin", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+
+  // Unauthenticated user can submit a valid PENDING reset request
+  await assertSucceeds(
+    unauthDb.collection("password_reset_requests").doc("req_1").set({
+      username: "anggota08",
+      requesterName: "Anggota Aktif",
+      contactOrNote: "WA 08123456789 lupa password",
+      status: "PENDING",
+      createdAt: now,
+    })
+  );
+
+  // Unauthenticated user cannot forge RESOLVED status or resolved fields on create
+  await assertFails(
+    unauthDb.collection("password_reset_requests").doc("req_bad").set({
+      username: "anggota08",
+      requesterName: "Anggota Aktif",
+      contactOrNote: "",
+      status: "RESOLVED",
+      createdAt: now,
+    })
+  );
+
+  // Non-Super Admin (including unauthenticated, Anggota, Ketua) cannot read, update, or delete requests
+  await assertFails(unauthDb.collection("password_reset_requests").get());
+  await assertFails(anggotaDb.collection("password_reset_requests").get());
+  await assertFails(ketuaDb.collection("password_reset_requests").get());
+  await assertFails(
+    ketuaDb.collection("password_reset_requests").doc("req_1").update({
+      status: "RESOLVED",
+      resolvedByUid: KETUA_UID,
+      resolvedByName: "Ketua Umum",
+      resolvedAt: now,
+    })
+  );
+  await assertFails(ketuaDb.collection("password_reset_requests").doc("req_1").delete());
+
+  // Super Admin can list, resolve, and delete requests
+  await assertSucceeds(superDb.collection("password_reset_requests").get());
+  await assertSucceeds(
+    superDb.collection("password_reset_requests").doc("req_1").update({
+      status: "RESOLVED",
+      resolvedByUid: SUPER_UID,
+      resolvedByName: "Super Admin BAMPER",
+      resolvedAt: now,
+    })
+  );
+  await assertSucceeds(superDb.collection("password_reset_requests").doc("req_1").delete());
+});
+
+test("In-app password reset migration & Audit Log deletion: Super Admin only; others denied", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+
+  // Pre-login exact username lookup allowed; listing all usernames denied
+  await assertSucceeds(unauthDb.collection("usernames").doc("anggota08").get());
+  await assertFails(unauthDb.collection("usernames").get());
+
+  // Seed sample attendance, poll vote, and audit log
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("agendas").doc("ag_mig").set({
+      title: "Rapat Migrasi",
+      description: "Test",
+      locationName: "Sekretariat",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "MIGTOKEN12",
+      qrActive: false,
+      attendanceCount: 1,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("agendas").doc("ag_mig").collection("attendances").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "HADIR",
+      method: "QR_SCAN",
+      note: "",
+      scannedAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_mig").set({
+      question: "Polling tertutup?",
+      description: "",
+      options: [
+        { id: "opt_1", label: "Ya", voteCount: 1 },
+        { id: "opt_2", label: "Tidak", voteCount: 0 },
+      ],
+      totalVotes: 1,
+      active: false,
+      allowComments: true,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_mig").collection("votes").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_1",
+      optionLabel: "Ya",
+      commentText: "Setuju",
+      votedAt: now,
+    });
+    await db.collection("audit_logs").doc("log_1").set({
+      actorUid: SUPER_UID,
+      actorName: "Super Admin BAMPER",
+      actorRole: "SUPER_ADMIN",
+      action: "CREATE_USER",
+      targetSummary: "Buat akun @anggota08",
+      createdAt: now,
+    });
+  });
+
+  // Super Admin migrates anggota08 to new UID and authEmail
+  const NEW_UID = "anggota_uid_new";
+  await assertSucceeds(
+    superDb.collection("users").doc(NEW_UID).set({
+      username: "anggota08",
+      fullName: "Anggota Aktif",
+      role: "ANGGOTA",
+      mustChangePassword: true,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("agendas").doc("ag_mig").collection("attendances").doc(NEW_UID).set({
+      uid: NEW_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "HADIR",
+      method: "QR_SCAN",
+      note: "",
+      scannedAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("polls").doc("poll_mig").collection("votes").doc(NEW_UID).set({
+      uid: NEW_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_1",
+      optionLabel: "Ya",
+      commentText: "Setuju",
+      votedAt: now,
+    })
+  );
+  await assertSucceeds(
+    superDb.collection("usernames").doc("anggota08").update({
+      uid: NEW_UID,
+      authEmail: "anggota08.r123456@bamper08.internal",
+      active: true,
+    })
+  );
+  await assertSucceeds(superDb.collection("users").doc(ANGGOTA_UID).delete());
+
+  // Non-Super Admin cannot delete audit logs; Super Admin can
+  await assertFails(anggotaDb.collection("audit_logs").doc("log_1").delete());
+  await assertFails(ketuaDb.collection("audit_logs").doc("log_1").delete());
+  await assertSucceeds(superDb.collection("audit_logs").doc("log_1").delete());
+});
+
+test("Profile self-name edit & Poll vote/comment update or Super Admin vote delete", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+
+  // Anggota can update own fullName, but cannot alter username or role
+  await assertSucceeds(
+    anggotaDb.collection("users").doc(ANGGOTA_UID).update({
+      fullName: "Anggota Teladan 08",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    anggotaDb.collection("users").doc(ANGGOTA_UID).update({
+      username: "anggota_baru",
+      updatedAt: now,
+    })
+  );
+
+  // Seed active poll
+  await assertSucceeds(
+    sekreDb.collection("polls").doc("poll_edit").set({
+      question: "Jadwal Kerja Bakti?",
+      description: "Pilih hari yang paling sesuai",
+      options: [
+        { id: "opt_1", label: "Sabtu Pagi", voteCount: 0 },
+        { id: "opt_2", label: "Minggu Pagi", voteCount: 0 },
+      ],
+      totalVotes: 0,
+      active: true,
+      allowComments: true,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Anggota casts initial vote on opt_1
+  const vote1 = anggotaDb.batch();
+  vote1.set(anggotaDb.collection("polls").doc("poll_edit").collection("votes").doc(ANGGOTA_UID), {
+    uid: ANGGOTA_UID,
+    voterName: "Anggota Teladan 08",
+    voterUsername: "anggota08",
+    voterRole: "ANGGOTA",
+    optionId: "opt_1",
+    optionLabel: "Sabtu Pagi",
+    commentText: "Sabtu senggang",
+    votedAt: now,
+  });
+  vote1.update(anggotaDb.collection("polls").doc("poll_edit"), {
+    options: [
+      { id: "opt_1", label: "Sabtu Pagi", voteCount: 1 },
+      { id: "opt_2", label: "Minggu Pagi", voteCount: 0 },
+    ],
+    totalVotes: 1,
+    updatedAt: now,
+  });
+  await assertSucceeds(vote1.commit());
+
+  // Anggota updates choice (opt_1 -> opt_2) & comment while poll is active
+  const editVote = anggotaDb.batch();
+  editVote.update(anggotaDb.collection("polls").doc("poll_edit").collection("votes").doc(ANGGOTA_UID), {
+    voterName: "Anggota Teladan 08",
+    voterRole: "ANGGOTA",
+    optionId: "opt_2",
+    optionLabel: "Minggu Pagi",
+    commentText: "Pindah Minggu pagi agar lebih ramai",
+    votedAt: now,
+  });
+  editVote.update(anggotaDb.collection("polls").doc("poll_edit"), {
+    options: [
+      { id: "opt_1", label: "Sabtu Pagi", voteCount: 0 },
+      { id: "opt_2", label: "Minggu Pagi", voteCount: 1 },
+    ],
+    updatedAt: now,
+  });
+  await assertSucceeds(editVote.commit());
+
+  // Cross-user vote edit fails; vote inflation during edit fails
+  await assertFails(
+    bendaDb.collection("polls").doc("poll_edit").collection("votes").doc(ANGGOTA_UID).update({
+      optionId: "opt_1",
+      optionLabel: "Sabtu Pagi",
+      commentText: "Diubah orang lain",
+      votedAt: now,
+    })
+  );
+  await assertFails(
+    anggotaDb.collection("polls").doc("poll_edit").update({
+      options: [
+        { id: "opt_1", label: "Sabtu Pagi", voteCount: 0 },
+        { id: "opt_2", label: "Minggu Pagi", voteCount: 2 },
+      ],
+      totalVotes: 2,
+      updatedAt: now,
+    })
+  );
+
+  // Non-Super Admin cannot delete another user's vote; Super Admin can delete vote + decrement totalVotes atomically
+  await assertFails(
+    sekreDb.collection("polls").doc("poll_edit").collection("votes").doc(ANGGOTA_UID).delete()
+  );
+  const adminDelete = superDb.batch();
+  adminDelete.delete(superDb.collection("polls").doc("poll_edit").collection("votes").doc(ANGGOTA_UID));
+  adminDelete.update(superDb.collection("polls").doc("poll_edit"), {
+    options: [
+      { id: "opt_1", label: "Sabtu Pagi", voteCount: 0 },
+      { id: "opt_2", label: "Minggu Pagi", voteCount: 0 },
+    ],
+    totalVotes: 0,
+    updatedAt: now,
+  });
+  await assertSucceeds(adminDelete.commit());
+
+  // Closing poll blocks subsequent vote updates
+  await assertSucceeds(
+    sekreDb.collection("polls").doc("poll_edit").update({
+      active: false,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    anggotaDb.collection("polls").doc("poll_edit").update({
+      options: [
+        { id: "opt_1", label: "Sabtu Pagi", voteCount: 0 },
+        { id: "opt_2", label: "Minggu Pagi", voteCount: 0 },
+      ],
+      updatedAt: now,
+    })
+  );
+});
+
+
+
+
 

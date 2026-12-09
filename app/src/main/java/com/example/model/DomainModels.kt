@@ -21,6 +21,7 @@ enum class UserRole(val labelId: String, val badgeDesc: String) {
     val canViewAuditLogs: Boolean get() = this == SUPER_ADMIN
     val canCreateAnnouncements: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS || this == BENDAHARA
     val canDeletePolls: Boolean get() = this == SUPER_ADMIN
+    val canDeletePollVotes: Boolean get() = this == SUPER_ADMIN
     val canDeleteAgendas: Boolean get() = this == SUPER_ADMIN
     val canDeleteNotificationsPermanently: Boolean get() = this == SUPER_ADMIN
     val canScanQrForSelf: Boolean get() = this != SUPER_ADMIN
@@ -246,3 +247,30 @@ data class RosterAttendanceItem(
     val user: UserProfile,
     val record: AttendanceRecord?
 )
+
+enum class ResetRequestStatus(val labelId: String) {
+    PENDING("Menunggu"),
+    RESOLVED("Selesai");
+
+    companion object {
+        fun fromRaw(raw: String?): ResetRequestStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PasswordResetRequest(
+    @DocumentId val id: String = "",
+    val username: String = "",
+    val requesterName: String = "",
+    val contactOrNote: String = "",
+    val status: String = ResetRequestStatus.PENDING.name,
+    val resolvedByUid: String? = null,
+    val resolvedByName: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val resolvedAt: Timestamp? = null
+) {
+    val parsedStatus: ResetRequestStatus get() = ResetRequestStatus.fromRaw(status)
+}
+

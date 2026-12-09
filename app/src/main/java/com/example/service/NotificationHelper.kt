@@ -28,6 +28,23 @@ import java.util.concurrent.TimeUnit
 object NotificationHelper {
     const val CHANNEL_AGENDA = "bamper_agenda_channel"
     const val CHANNEL_ACTIVITY = "bamper_activity_channel"
+    const val EXTRA_NOTIF_CATEGORY = "extra_notif_category"
+    const val EXTRA_NOTIF_REF_ID = "extra_notif_ref_id"
+    const val EXTRA_NOTIF_TITLE = "extra_notif_title"
+    const val EXTRA_NOTIF_BODY = "extra_notif_body"
+    const val EXTRA_NOTIF_TIMESTAMP = "extra_notif_timestamp"
+
+    fun parseDeepLink(intent: Intent?): com.example.model.NotificationDeepLink? {
+        if (intent == null) return null
+        val categoryRaw = intent.getStringExtra(EXTRA_NOTIF_CATEGORY) ?: return null
+        return com.example.model.NotificationDeepLink(
+            category = NotificationCategory.fromRaw(categoryRaw),
+            referenceId = intent.getStringExtra(EXTRA_NOTIF_REF_ID).orEmpty(),
+            fallbackTitle = intent.getStringExtra(EXTRA_NOTIF_TITLE).orEmpty(),
+            fallbackBody = intent.getStringExtra(EXTRA_NOTIF_BODY).orEmpty(),
+            timestampMillis = intent.getLongExtra(EXTRA_NOTIF_TIMESTAMP, 0L)
+        )
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -67,7 +84,8 @@ object NotificationHelper {
         notificationId: Int,
         title: String,
         body: String,
-        category: NotificationCategory
+        category: NotificationCategory,
+        referenceId: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
         ensureChannels(context)
@@ -75,7 +93,12 @@ object NotificationHelper {
         val isHighPriority = category == NotificationCategory.AGENDA || category == NotificationCategory.ANNOUNCEMENT
         val channelId = if (isHighPriority) CHANNEL_AGENDA else CHANNEL_ACTIVITY
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_NOTIF_CATEGORY, category.name)
+            putExtra(EXTRA_NOTIF_REF_ID, referenceId)
+            putExtra(EXTRA_NOTIF_TITLE, title)
+            putExtra(EXTRA_NOTIF_BODY, body)
+            putExtra(EXTRA_NOTIF_TIMESTAMP, System.currentTimeMillis())
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

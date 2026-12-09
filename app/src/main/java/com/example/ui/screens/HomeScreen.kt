@@ -8,25 +8,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.HowToVote
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -57,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +81,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.model.Agenda
 import com.example.model.Announcement
@@ -84,9 +95,11 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.ui.components.BamperEmblemImage
+import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FinanceWaveChart
 import com.example.ui.components.RoleBadgeChip
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
@@ -102,15 +115,20 @@ fun HomeScreen(
     notificationsState: UiState<List<AppNotification>>,
     announcementsState: UiState<List<Announcement>>,
     isBusy: Boolean,
+    isProfileBusy: Boolean = false,
     onNavigateTab: (MainTab) -> Unit,
     onOpenScanQr: () -> Unit,
     onOpenChangePassword: () -> Unit,
+    onUpdateOwnName: (newName: String, onSuccess: () -> Unit) -> Unit = { _, _ -> },
     onChangeThemeMode: (ThemeMode) -> Unit,
     onCreateAnnouncement: (title: String, body: String, pinned: Boolean, onSuccess: () -> Unit) -> Unit,
     onToggleAnnouncementPinned: (Announcement, Boolean) -> Unit,
     onDeleteAnnouncement: (Announcement) -> Unit,
     onRemoveNotification: (AppNotification) -> Unit,
     onClearAllNotifications: (List<AppNotification>, onSuccess: () -> Unit) -> Unit,
+    onNotificationClick: (AppNotification) -> Unit,
+    focusedAnnouncementId: String? = null,
+    onClearFocusedAnnouncement: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
@@ -118,6 +136,7 @@ fun HomeScreen(
     var showProfileSheet by remember { mutableStateOf(false) }
     var showAllAnnouncementsSheet by remember { mutableStateOf(false) }
     var showCreateAnnouncementDialog by remember { mutableStateOf(false) }
+    var detailAnnouncement by remember { mutableStateOf<Announcement?>(null) }
 
     val notifications = (notificationsState as? UiState.Success)?.data ?: emptyList()
     val announcements = (announcementsState as? UiState.Success)?.data ?: emptyList()
@@ -126,17 +145,33 @@ fun HomeScreen(
     val agendas = (agendasState as? UiState.Success)?.data ?: emptyList()
     val polls = (pollsState as? UiState.Success)?.data ?: emptyList()
 
+    LaunchedEffect(focusedAnnouncementId, announcements) {
+        val targetId = focusedAnnouncementId ?: return@LaunchedEffect
+        val match = announcements.firstOrNull { it.id == targetId }
+        if (match != null) {
+            detailAnnouncement = match
+            onClearFocusedAnnouncement()
+        }
+    }
+
     val upcomingAgenda = agendas.firstOrNull { it.qrActive } ?: agendas.firstOrNull()
     val activePoll = polls.firstOrNull { it.active } ?: polls.firstOrNull()
     val canCreateAnnouncements = profile.parsedRole.canCreateAnnouncements
     val canScanQr = profile.parsedRole.canScanQrForSelf
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = navBarBottom + 116.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header Brand & Profile Bar
@@ -424,7 +459,7 @@ fun HomeScreen(
                                         announcement = ann,
                                         canModify = profile.parsedRole == UserRole.SUPER_ADMIN || ann.authorUid == profile.id,
                                         maxBodyLines = 3,
-                                        onClick = { showAllAnnouncementsSheet = true },
+                                        onClick = { detailAnnouncement = ann },
                                         onTogglePin = { onToggleAnnouncementPinned(ann, !ann.pinned) },
                                         onDelete = { onDeleteAnnouncement(ann) }
                                     )
@@ -604,8 +639,30 @@ fun HomeScreen(
                 showAllAnnouncementsSheet = false
                 showCreateAnnouncementDialog = true
             },
+            onOpenDetail = { ann ->
+                showAllAnnouncementsSheet = false
+                detailAnnouncement = ann
+            },
             onTogglePin = { ann, pinned -> onToggleAnnouncementPinned(ann, pinned) },
             onDelete = { ann -> onDeleteAnnouncement(ann) }
+        )
+    }
+
+    detailAnnouncement?.let { ann ->
+        val canModify = profile.parsedRole == UserRole.SUPER_ADMIN || ann.authorUid == profile.id
+        AnnouncementDetailDialog(
+            announcement = ann,
+            canModify = canModify,
+            onDismiss = { detailAnnouncement = null },
+            onTogglePin = {
+                val nextPinned = !ann.pinned
+                onToggleAnnouncementPinned(ann, nextPinned)
+                detailAnnouncement = ann.copy(pinned = nextPinned)
+            },
+            onDelete = {
+                onDeleteAnnouncement(ann)
+                detailAnnouncement = null
+            }
         )
     }
 
@@ -626,6 +683,10 @@ fun HomeScreen(
             notifications = notifications,
             canDeletePermanently = profile.parsedRole.canDeleteNotificationsPermanently,
             isBusy = isBusy,
+            onItemClick = { notif ->
+                showNotificationsSheet = false
+                onNotificationClick(notif)
+            },
             onRemoveItem = onRemoveNotification,
             onClearAll = { done -> onClearAllNotifications(notifications, done) },
             onDismiss = { showNotificationsSheet = false }
@@ -636,8 +697,10 @@ fun HomeScreen(
         ProfileSettingsSheet(
             profile = profile,
             themeMode = themeMode,
+            isProfileBusy = isProfileBusy,
             onDismiss = { showProfileSheet = false },
             onSelectThemeMode = onChangeThemeMode,
+            onUpdateOwnName = onUpdateOwnName,
             onOpenChangePassword = {
                 showProfileSheet = false
                 onOpenChangePassword()
@@ -770,6 +833,7 @@ private fun AnnouncementsBottomSheet(
     currentProfile: UserProfile,
     onDismiss: () -> Unit,
     onOpenCreate: () -> Unit,
+    onOpenDetail: (Announcement) -> Unit,
     onTogglePin: (Announcement, Boolean) -> Unit,
     onDelete: (Announcement) -> Unit
 ) {
@@ -816,7 +880,7 @@ private fun AnnouncementsBottomSheet(
                         AnnouncementCard(
                             announcement = ann,
                             canModify = currentProfile.parsedRole == UserRole.SUPER_ADMIN || ann.authorUid == currentProfile.id,
-                            onClick = {},
+                            onClick = { onOpenDetail(ann) },
                             onTogglePin = { onTogglePin(ann, !ann.pinned) },
                             onDelete = { onDelete(ann) }
                         )
@@ -825,6 +889,98 @@ private fun AnnouncementsBottomSheet(
             }
         }
     }
+}
+
+@Composable
+private fun AnnouncementDetailDialog(
+    announcement: Announcement,
+    canModify: Boolean,
+    onDismiss: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val bamperColors = LocalBamperColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Detail Pengumuman") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (announcement.pinned) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = bamperColors.warning.copy(alpha = if (bamperColors.isDark) 0.18f else 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    tint = bamperColors.warning,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Penting",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = bamperColors.warning
+                                )
+                            }
+                        }
+                    }
+                    RoleBadgeChip(role = announcement.parsedAuthorRole)
+                }
+                Text(
+                    text = announcement.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = "Oleh ${announcement.authorName} • ${formatDateTime(announcement.createdAt?.toDate()?.time ?: 0L)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = announcement.body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (canModify) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onTogglePin,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Text(if (announcement.pinned) "Lepas Semat" else "Sematkan")
+                        }
+                        OutlinedButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Text("Hapus")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Composable
@@ -853,6 +1009,8 @@ private fun CreateAnnouncementDialog(
                     onValueChange = { title = it; localError = null },
                     label = { Text("Judul Pengumuman") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("announcement_title_input")
@@ -863,6 +1021,8 @@ private fun CreateAnnouncementDialog(
                     label = { Text("Isi Pengumuman") },
                     minLines = 3,
                     maxLines = 5,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("announcement_body_input")
@@ -945,6 +1105,7 @@ private fun NotificationsBottomSheet(
     notifications: List<AppNotification>,
     canDeletePermanently: Boolean,
     isBusy: Boolean,
+    onItemClick: (AppNotification) -> Unit,
     onRemoveItem: (AppNotification) -> Unit,
     onClearAll: (onSuccess: () -> Unit) -> Unit,
     onDismiss: () -> Unit
@@ -993,9 +1154,9 @@ private fun NotificationsBottomSheet(
             if (notifications.isNotEmpty()) {
                 Text(
                     text = if (canDeletePermanently) {
-                        "Sebagai Super Admin, menghapus notifikasi akan menghapusnya permanen untuk semua anggota."
+                        "Ketuk notifikasi untuk membuka detail halaman terkait. Menghapus akan menghapus permanen untuk semua anggota."
                     } else {
-                        "Menghapus notifikasi hanya menyembunyikannya dari tampilan akun Anda."
+                        "Ketuk notifikasi untuk membuka detail halaman terkait."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1018,7 +1179,11 @@ private fun NotificationsBottomSheet(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainer,
                             shadowElevation = bamperColors.cardShadowElevation,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onItemClick(notif) }
+                                .testTag("notification_card_${notif.id}")
                         ) {
                             Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 6.dp, bottom = 12.dp)) {
                                 Row(
@@ -1065,12 +1230,32 @@ private fun NotificationsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = formatDateTime(notif.createdAt?.toDate()?.time ?: 0L),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = formatDateTime(notif.createdAt?.toDate()?.time ?: 0L),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "Lihat Detail",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1124,11 +1309,15 @@ private fun NotificationsBottomSheet(
 private fun ProfileSettingsSheet(
     profile: UserProfile,
     themeMode: ThemeMode,
+    isProfileBusy: Boolean,
     onDismiss: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onUpdateOwnName: (String, () -> Unit) -> Unit,
     onOpenChangePassword: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    var showEditNameDialog by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -1136,16 +1325,43 @@ private fun ProfileSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 BamperEmblemImage(size = 48.dp)
                 Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(profile.fullName, style = MaterialTheme.typography.titleMedium)
-                    Text("@${profile.username} • ${profile.parsedRole.labelId}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = profile.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "@${profile.username} • ${profile.parsedRole.labelId}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { showEditNameDialog = true },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("edit_profile_name_icon")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Edit,
+                        contentDescription = "Ubah nama profil",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
             Text(
@@ -1175,6 +1391,18 @@ private fun ProfileSettingsSheet(
             }
 
             OutlinedButton(
+                onClick = { showEditNameDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("edit_profile_name_button")
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Ubah Nama Profil")
+            }
+
+            OutlinedButton(
                 onClick = onOpenChangePassword,
                 modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
             ) {
@@ -1194,6 +1422,150 @@ private fun ProfileSettingsSheet(
                 Spacer(Modifier.width(8.dp))
                 Text("Keluar dari Akun")
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_app_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${stringResource(R.string.app_name)} • Versi ${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = stringResource(R.string.app_copyright_label),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Portal organisasi Muda-Mudi BAMPER '08",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
     }
+
+    if (showEditNameDialog) {
+        EditProfileNameDialog(
+            profile = profile,
+            isBusy = isProfileBusy,
+            onDismiss = { if (!isProfileBusy) showEditNameDialog = false },
+            onSave = { newName ->
+                onUpdateOwnName(newName) {
+                    showEditNameDialog = false
+                }
+            }
+        )
+    }
 }
+
+@Composable
+private fun EditProfileNameDialog(
+    profile: UserProfile,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var fullName by rememberSaveable(profile.id, profile.fullName) { mutableStateOf(profile.fullName) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("edit_profile_name_dialog"),
+        title = { Text("Ubah Nama Profil") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Anda dapat mengubah nama tampilan kapan saja. Username akun bersifat tetap dan tidak dapat diubah.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = "@${profile.username}",
+                    onValueChange = {},
+                    enabled = false,
+                    readOnly = true,
+                    singleLine = true,
+                    label = { Text("Username (Tetap)") },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Username terkunci"
+                        )
+                    },
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("locked_username_field")
+                )
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = {
+                        if (it.length <= 80) {
+                            fullName = it
+                            localError = null
+                        }
+                    },
+                    label = { Text("Nama Lengkap") },
+                    singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_profile_fullname_input")
+                )
+                if (!localError.isNullOrBlank()) {
+                    Text(
+                        text = localError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = fullName.trim()
+                    if (clean.length !in 2..80) {
+                        localError = "Nama lengkap harus 2 sampai 80 karakter."
+                    } else {
+                        onSave(clean)
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("save_profile_name_button")
+            ) {
+                Text(if (isBusy) "Menyimpan..." else "Simpan Nama")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
+        }
+    )
+}
+

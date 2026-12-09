@@ -251,7 +251,7 @@ fun ScanQrScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Kamera hanya digunakan untuk memindai kode QR rapat BAMPER '08 (tanpa pelacakan lokasi GPS).",
+                    text = "Kamera hanya digunakan untuk memindai kode QR rapat BAMPER '08.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center
@@ -289,7 +289,7 @@ fun ScanQrScreen(
                         text = if (isBusy) {
                             "Memverifikasi token QR presensi..."
                         } else {
-                            "Arahkan kamera ke kode QR rapat yang ditampilkan Sekretaris atau Ketua. Tanpa perlu GPS."
+                            "Arahkan kamera ke kode QR rapat yang ditampilkan Sekretaris atau Ketua."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White

@@ -32,5 +32,16 @@ enum class ExportFormat(val extension: String, val mimeType: String, val labelId
 
 enum class ExportTarget {
     FINANCE,
-    ATTENDANCE
+    ATTENDANCE,
+    AUDIT_LOGS
 }
+
+data class NotificationDeepLink(
+    val category: NotificationCategory,
+    val referenceId: String = "",
+    val fallbackTitle: String = "",
+    val fallbackBody: String = "",
+    val timestampMillis: Long = 0L
+)
+
+

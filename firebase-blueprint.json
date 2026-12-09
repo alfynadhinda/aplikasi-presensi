@@ -28,10 +28,11 @@
     },
     "UsernameMapping": {
       "title": "UsernameMapping",
-      "description": "Unique username lookup mapping to Firebase Auth UID.",
+      "description": "Unique username lookup mapping to Firebase Auth UID and internal auth handle.",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
+        "authEmail": { "type": "string" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -185,6 +186,22 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "actorName", "actorRole", "action", "targetSummary", "createdAt"]
+    },
+    "PasswordResetRequest": {
+      "title": "PasswordResetRequest",
+      "description": "Password reset help ticket submitted from the login screen for Super Admin review.",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "contactOrNote": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "RESOLVED"] },
+        "resolvedByUid": { "type": "string" },
+        "resolvedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "resolvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["username", "requesterName", "contactOrNote", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -235,6 +252,10 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Audit log entries visible exclusively to Super Admin."
+    },
+    "/password_reset_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PasswordResetRequest" },
+      "description": "Password reset requests submitted on login and managed by Super Admin."
     }
   }
 }

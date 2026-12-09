@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.Lock
@@ -63,14 +68,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.Poll
 import com.example.model.PollOption
 import com.example.model.PollVote
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.RoleBadgeChip
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
 import com.example.util.formatDateTime
 
@@ -78,6 +86,7 @@ import com.example.util.formatDateTime
 fun PollScreen(
     profile: UserProfile,
     pollsState: UiState<List<Poll>>,
+    myPollVotes: Map<String, PollVote> = emptyMap(),
     selectedPollForDetail: Poll?,
     selectedPollVotesState: UiState<List<PollVote>>,
     isBusy: Boolean,
@@ -90,34 +99,52 @@ fun PollScreen(
     ) -> Unit,
     onTogglePollActive: (Poll, Boolean) -> Unit,
     onDeletePoll: (Poll, onSuccess: () -> Unit) -> Unit,
+    onDeleteVote: (Poll, PollVote, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onCastVote: (pollId: String, option: PollOption, commentText: String, onSuccess: () -> Unit) -> Unit,
     onSelectPollForDetail: (Poll?) -> Unit
 ) {
     val canManagePolls = profile.parsedRole.canManagePolls
     val canDeletePolls = profile.parsedRole.canDeletePolls
+    val canDeletePollVotes = profile.parsedRole.canDeletePollVotes
     var showCreateDialog by remember { mutableStateOf(false) }
     var votingPoll by remember { mutableStateOf<Poll?>(null) }
     var deletingPoll by remember { mutableStateOf<Poll?>(null) }
+
+    val livePolls = (pollsState as? UiState.Success)?.data ?: emptyList()
+    val activeDetailPoll = selectedPollForDetail?.let { sel ->
+        livePolls.firstOrNull { it.id == sel.id } ?: sel
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = navBarBottom + if (canManagePolls) 180.dp else 116.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Polling Terbuka & Aspirasi",
+                        text = "Polling Terbuka",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.semantics { heading() }
                     )
                     Text(
-                        text = "Setiap anggota memiliki 1 suara. Daftar pemilih dan komentar ditampilkan terbuka untuk transparansi.",
+                        text = "Suara & komentar terbuka anggota",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -158,6 +185,7 @@ fun PollScreen(
                         items(polls, key = { it.id }) { poll ->
                             PollCard(
                                 poll = poll,
+                                myVote = myPollVotes[poll.id],
                                 canManage = canManagePolls,
                                 canDelete = canDeletePolls,
                                 onOpenVote = { votingPoll = poll },
@@ -178,7 +206,8 @@ fun PollScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 104.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 108.dp)
                     .testTag("add_poll_fab")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "Buat polling baru")
@@ -201,6 +230,7 @@ fun PollScreen(
     votingPoll?.let { poll ->
         CastVoteDialog(
             poll = poll,
+            existingVote = myPollVotes[poll.id],
             isBusy = isBusy,
             onDismiss = { votingPoll = null },
             onSubmit = { option, comment ->
@@ -212,11 +242,21 @@ fun PollScreen(
         )
     }
 
-    selectedPollForDetail?.let { poll ->
+    activeDetailPoll?.let { poll ->
         PollVotersBottomSheet(
             poll = poll,
+            myVote = myPollVotes[poll.id],
             votesState = selectedPollVotesState,
             currentUid = profile.id,
+            canDeleteVotes = canDeletePollVotes,
+            isBusy = isBusy,
+            onOpenVote = {
+                onSelectPollForDetail(null)
+                votingPoll = poll
+            },
+            onDeleteVote = { vote ->
+                onDeleteVote(poll, vote) {}
+            },
             onDismiss = { onSelectPollForDetail(null) }
         )
     }
@@ -238,6 +278,7 @@ fun PollScreen(
 @Composable
 private fun PollCard(
     poll: Poll,
+    myVote: PollVote?,
     canManage: Boolean,
     canDelete: Boolean,
     onOpenVote: () -> Unit,
@@ -254,7 +295,10 @@ private fun PollCard(
             1.dp,
             if (poll.active) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
             else MaterialTheme.colorScheme.outlineVariant
-        )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenVoters)
     ) {
         Column(
             modifier = Modifier
@@ -364,6 +408,36 @@ private fun PollCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (myVote != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Pilihan Anda: ${myVote.optionLabel}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -387,9 +461,13 @@ private fun PollCard(
                             .minimumInteractiveComponentSize()
                             .testTag("poll_vote_button_${poll.id}")
                     ) {
-                        Icon(Icons.Filled.HowToVote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = if (myVote != null) Icons.Filled.Edit else Icons.Filled.HowToVote,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text("Beri Suara")
+                        Text(if (myVote != null) "Ubah Suara" else "Beri Suara")
                     }
                 }
             }
@@ -400,18 +478,25 @@ private fun PollCard(
 @Composable
 private fun CastVoteDialog(
     poll: Poll,
+    existingVote: PollVote?,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSubmit: (PollOption, String) -> Unit
 ) {
-    var selectedOptionId by rememberSaveable(poll.id) {
-        mutableStateOf(poll.options.firstOrNull()?.id ?: "")
+    val isEditing = existingVote != null
+    val initialOptionId = existingVote?.optionId
+        ?.takeIf { id -> poll.options.any { it.id == id } }
+        ?: poll.options.firstOrNull()?.id.orEmpty()
+    var selectedOptionId by rememberSaveable(poll.id, existingVote?.optionId) {
+        mutableStateOf(initialOptionId)
     }
-    var commentText by rememberSaveable(poll.id) { mutableStateOf("") }
+    var commentText by rememberSaveable(poll.id, existingVote?.commentText) {
+        mutableStateOf(existingVote?.commentText ?: "")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Kirim Suara Terbuka") },
+        title = { Text(if (isEditing) "Ubah Suara & Komentar" else "Kirim Suara Terbuka") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -423,7 +508,11 @@ private fun CastVoteDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "Nama dan pilihan Anda akan terlihat oleh seluruh anggota BAMPER '08.",
+                    text = if (isEditing) {
+                        "Perubahan pilihan dan komentar berlaku selama polling masih terbuka."
+                    } else {
+                        "Nama dan pilihan Anda akan terlihat oleh seluruh anggota BAMPER '08."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -452,6 +541,8 @@ private fun CastVoteDialog(
                         label = { Text("Komentar / Masukan (Opsional)") },
                         placeholder = { Text("Tulis alasan atau saran...") },
                         maxLines = 3,
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("poll_comment_input")
@@ -468,7 +559,14 @@ private fun CastVoteDialog(
                 enabled = !isBusy && chosen != null,
                 modifier = Modifier.testTag("submit_vote_button")
             ) {
-                Text(if (isBusy) "Mengirim..." else "Kirim Suara")
+                Text(
+                    when {
+                        isBusy && isEditing -> "Menyimpan..."
+                        isBusy -> "Mengirim..."
+                        isEditing -> "Simpan Perubahan"
+                        else -> "Kirim Suara"
+                    }
+                )
             }
         },
         dismissButton = {
@@ -481,11 +579,18 @@ private fun CastVoteDialog(
 @Composable
 private fun PollVotersBottomSheet(
     poll: Poll,
+    myVote: PollVote?,
     votesState: UiState<List<PollVote>>,
     currentUid: String,
+    canDeleteVotes: Boolean,
+    isBusy: Boolean,
+    onOpenVote: () -> Unit,
+    onDeleteVote: (PollVote) -> Unit,
     onDismiss: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
+    var voteToDelete by remember { mutableStateOf<PollVote?>(null) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -497,14 +602,41 @@ private fun PollVotersBottomSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "Transparansi Pemilih & Komentar",
-                style = MaterialTheme.typography.titleLarge
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Detail Polling & Pemilih",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                if (poll.active) {
+                    Button(
+                        onClick = onOpenVote,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text(if (myVote != null) "Ubah Suara" else "Beri Suara")
+                    }
+                }
+            }
             Text(
                 text = poll.question,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.primary
+            )
+            if (poll.description.isNotBlank()) {
+                Text(
+                    text = poll.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = "${poll.totalVotes} suara terkumpul • Dibuat oleh ${poll.createdByName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -572,7 +704,25 @@ private fun PollVotersBottomSheet(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            RoleBadgeChip(role = vote.parsedRole)
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                RoleBadgeChip(role = vote.parsedRole)
+                                                if (canDeleteVotes) {
+                                                    IconButton(
+                                                        onClick = { voteToDelete = vote },
+                                                        enabled = !isBusy,
+                                                        modifier = Modifier
+                                                            .minimumInteractiveComponentSize()
+                                                            .testTag("delete_vote_button_${vote.uid}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.DeleteOutline,
+                                                            contentDescription = "Hapus jawaban ${vote.voterName}",
+                                                            tint = MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
@@ -602,11 +752,31 @@ private fun PollVotersBottomSheet(
                                                 )
                                             }
                                         }
-                                        Text(
-                                            text = formatDateTime(vote.votedAt?.toDate()?.time ?: 0L),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = formatDateTime(vote.votedAt?.toDate()?.time ?: 0L),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (vote.uid == currentUid && poll.active) {
+                                                TextButton(
+                                                    onClick = onOpenVote,
+                                                    modifier = Modifier.testTag("edit_my_vote_inline_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Edit,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Ubah Jawaban", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -615,6 +785,46 @@ private fun PollVotersBottomSheet(
                 }
             }
         }
+    }
+
+    voteToDelete?.let { targetVote ->
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) voteToDelete = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Hapus Jawaban Pemilih?") },
+            text = {
+                Text(
+                    "Jawaban @${targetVote.voterUsername} (${targetVote.optionLabel}) beserta komentarnya akan dihapus dari polling ini dan total suara otomatis disesuaikan."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteVote(targetVote)
+                        voteToDelete = null
+                    },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_vote_button")
+                ) {
+                    Text(if (isBusy) "Menghapus..." else "Hapus Jawaban")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { voteToDelete = null }, enabled = !isBusy) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 
@@ -642,6 +852,8 @@ private fun CreatePollDialog(
                     value = question,
                     onValueChange = { question = it; localError = null },
                     label = { Text("Pertanyaan Polling") },
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("poll_question_input")
@@ -651,6 +863,8 @@ private fun CreatePollDialog(
                     onValueChange = { description = it },
                     label = { Text("Keterangan (Opsional)") },
                     maxLines = 2,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Pilihan Jawaban (2–5)", style = MaterialTheme.typography.labelLarge)
@@ -663,6 +877,8 @@ private fun CreatePollDialog(
                         },
                         label = { Text("Opsi ${idx + 1}") },
                         singleLine = true,
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

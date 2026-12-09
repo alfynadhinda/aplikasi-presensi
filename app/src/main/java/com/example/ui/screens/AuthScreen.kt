@@ -61,8 +61,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.components.BamperEmblemImage
+import com.example.ui.components.BamperTextFieldShape
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
 
 @Composable
@@ -70,8 +73,15 @@ fun AuthScreen(
     isBootstrapped: Boolean?,
     isBusy: Boolean,
     errorMessage: String?,
+    resetRequestSuccessMessage: String?,
     onSignIn: (username: String, password: String) -> Unit,
     onBootstrapSuperAdmin: (username: String, fullName: String, password: String) -> Unit,
+    onSubmitPasswordResetRequest: (
+        username: String,
+        requesterName: String,
+        contactOrNote: String,
+        onSuccess: () -> Unit
+    ) -> Unit,
     onClearError: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
@@ -84,6 +94,7 @@ fun AuthScreen(
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var showForgotPasswordDialog by rememberSaveable { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
 
@@ -188,6 +199,8 @@ fun AuthScreen(
                             label = { Text("Nama Lengkap") },
                             leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                             singleLine = true,
+                            shape = BamperTextFieldShape,
+                            colors = bamperOutlinedTextFieldColors(),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -200,6 +213,8 @@ fun AuthScreen(
                         placeholder = { Text("contoh: ketua08") },
                         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
                         singleLine = true,
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Ascii,
                             imeAction = ImeAction.Next
@@ -243,6 +258,8 @@ fun AuthScreen(
                         },
                         visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         singleLine = true,
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
                             imeAction = if (showBootstrapForm) ImeAction.Next else ImeAction.Done
@@ -259,6 +276,31 @@ fun AuthScreen(
                             .testTag("password_input")
                     )
 
+                    if (!showBootstrapForm) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    localError = null
+                                    onClearError()
+                                    showForgotPasswordDialog = true
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("forgot_password_button")
+                            ) {
+                                Text(
+                                    text = "Lupa Password?",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
                     if (showBootstrapForm) {
                         OutlinedTextField(
                             value = confirmPassword,
@@ -267,6 +309,8 @@ fun AuthScreen(
                             leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             singleLine = true,
+                            shape = BamperTextFieldShape,
+                            colors = bamperOutlinedTextFieldColors(),
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
                                 imeAction = ImeAction.Done
@@ -276,6 +320,21 @@ fun AuthScreen(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    if (!resetRequestSuccessMessage.isNullOrBlank()) {
+                        Surface(
+                            color = bamperColors.income.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, bamperColors.income.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = resetRequestSuccessMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = bamperColors.income,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
 
                     val shownError = localError ?: errorMessage
@@ -323,15 +382,151 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Text(
-                text = "Portal otomatis menyesuaikan hak akses: Super Admin, Ketua, Sekretaris, Bendahara, atau Anggota.",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (bamperColors.isDark) bamperColors.sandAccent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "${stringResource(R.string.app_name)} • Versi ${BuildConfig.VERSION_NAME} • ${stringResource(R.string.app_copyright_label)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
     }
+
+    if (showForgotPasswordDialog) {
+        ForgotPasswordRequestDialog(
+            initialUsername = username,
+            isBusy = isBusy,
+            errorMessage = errorMessage,
+            onDismiss = {
+                if (!isBusy) {
+                    onClearError()
+                    showForgotPasswordDialog = false
+                }
+            },
+            onSubmit = { reqUsername, reqName, reqContact ->
+                onSubmitPasswordResetRequest(reqUsername, reqName, reqContact) {
+                    showForgotPasswordDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ForgotPasswordRequestDialog(
+    initialUsername: String,
+    isBusy: Boolean,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (username: String, requesterName: String, contactOrNote: String) -> Unit
+) {
+    var username by rememberSaveable { mutableStateOf(initialUsername) }
+    var requesterName by rememberSaveable { mutableStateOf("") }
+    var contactOrNote by rememberSaveable { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("forgot_password_dialog"),
+        title = { Text("Lupa Password") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Kirim permintaan reset password ke panel Super Admin agar akses akun Anda dapat dibantu dan dibuatkan password sementara baru.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it; localError = null },
+                    label = { Text("Username Akun") },
+                    placeholder = { Text("contoh: anggota08") },
+                    singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("forgot_username_input")
+                )
+                OutlinedTextField(
+                    value = requesterName,
+                    onValueChange = { requesterName = it; localError = null },
+                    label = { Text("Nama Lengkap") },
+                    singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("forgot_requester_name_input")
+                )
+                OutlinedTextField(
+                    value = contactOrNote,
+                    onValueChange = { contactOrNote = it; localError = null },
+                    label = { Text("No. WhatsApp / Catatan (Opsional)") },
+                    placeholder = { Text("contoh: 0812xxxx / lupa sandi") },
+                    maxLines = 2,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("forgot_contact_note_input")
+                )
+                val shownError = localError ?: errorMessage
+                if (!shownError.isNullOrBlank()) {
+                    Text(
+                        text = shownError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val normalized = com.example.data.AuthRepository.normalizeUsername(username)
+                    val cleanName = requesterName.trim()
+                    val cleanNote = contactOrNote.trim()
+                    when {
+                        !com.example.data.AuthRepository.isValidUsername(normalized) ->
+                            localError = "Username minimal 3 karakter (huruf kecil, angka, titik, atau garis bawah)."
+                        cleanName.length !in 2..80 ->
+                            localError = "Nama lengkap harus 2 sampai 80 karakter."
+                        cleanNote.length > 200 ->
+                            localError = "Catatan atau kontak maksimal 200 karakter."
+                        else -> onSubmit(normalized, cleanName, cleanNote)
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("submit_forgot_password_button")
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text("Kirim ke Super Admin")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isBusy,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text("Batal")
+            }
+        }
+    )
 }
 
 @Composable
@@ -385,6 +580,8 @@ fun FirstLoginPasswordAlertDialog(
                         }
                     },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("new_password_input")
@@ -395,6 +592,8 @@ fun FirstLoginPasswordAlertDialog(
                     label = { Text("Ulangi Password Baru") },
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 val err = localError ?: errorMessage
@@ -462,6 +661,8 @@ fun ChangePasswordDialog(
                     label = { Text("Password Baru (min. 6 karakter)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -470,6 +671,8 @@ fun ChangePasswordDialog(
                     label = { Text("Ulangi Password Baru") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 val err = localError ?: errorMessage

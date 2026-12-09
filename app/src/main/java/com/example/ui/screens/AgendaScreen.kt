@@ -11,9 +11,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,15 +31,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventNote
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +80,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AgendaAttendanceRepository
@@ -78,13 +88,16 @@ import com.example.model.Agenda
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
 import com.example.model.ExportFormat
+import com.example.model.PasswordResetRequest
+import com.example.model.ResetRequestStatus
 import com.example.model.RosterAttendanceItem
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExportReportSheet
-import com.example.ui.components.RoleBadgeChip
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
 import com.example.util.formatDateTime
 import com.example.util.generateQrBitmap
@@ -98,6 +111,7 @@ fun AgendaScreen(
     rosterAttendanceState: UiState<List<RosterAttendanceItem>>,
     allUsersState: UiState<List<UserProfile>>,
     auditLogsState: UiState<List<AuditLog>>,
+    passwordResetRequestsState: UiState<List<PasswordResetRequest>>,
     isBusy: Boolean,
     onCreateAgenda: (
         title: String,
@@ -136,218 +150,251 @@ fun AgendaScreen(
         targetUser: UserProfile,
         onSuccess: () -> Unit
     ) -> Unit,
+    onResetMemberPassword: (
+        targetUser: UserProfile,
+        newTemporaryPassword: String,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onResolvePasswordResetRequest: (PasswordResetRequest) -> Unit,
+    onDeletePasswordResetRequest: (PasswordResetRequest) -> Unit,
+    onDeleteAuditLog: (log: AuditLog, onSuccess: () -> Unit) -> Unit,
+    onClearAllAuditLogs: (logs: List<AuditLog>, onSuccess: () -> Unit) -> Unit,
+    onSaveAuditLogsPdf: (logs: List<AuditLog>, filterLabel: String) -> Unit,
+    onShareAuditLogsPdf: (logs: List<AuditLog>, filterLabel: String) -> Unit,
     onSaveAttendanceExport: (ExportFormat, Agenda) -> Unit,
-    onShareAttendanceExport: (ExportFormat, Agenda) -> Unit
+    onShareAttendanceExport: (ExportFormat, Agenda) -> Unit,
+    focusedAgendaId: String? = null,
+    onClearFocusedAgenda: () -> Unit = {},
+    onOpenScanQr: () -> Unit = {}
 ) {
     val role = profile.parsedRole
-    val showAdminTab = role.canManageUsers || role.canViewAuditLogs
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Agenda & Presensi, 1 = Super Admin & Audit
-    val effectiveSubTab = if (showAdminTab) subTab else 0
+    val showManageUsersTab = role.canManageUsers
+    val showAuditLogTab = role.canViewAuditLogs
+    val showAdminChips = showManageUsersTab || showAuditLogTab
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Agenda, 1 = Kelola Akun, 2 = Audit Log
+    val effectiveSubTab = when {
+        subTab == 1 && showManageUsersTab -> 1
+        subTab == 2 && showAuditLogTab -> 2
+        else -> 0
+    }
 
     var showCreateAgendaDialog by remember { mutableStateOf(false) }
+    var detailAgendaId by remember { mutableStateOf<String?>(null) }
     var qrPreviewAgendaId by remember { mutableStateOf<String?>(null) }
     var exportAgenda by remember { mutableStateOf<Agenda?>(null) }
     var deletingAgenda by remember { mutableStateOf<Agenda?>(null) }
     var showCreateUserDialog by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<UserProfile?>(null) }
+    var resettingPasswordUser by remember { mutableStateOf<UserProfile?>(null) }
     var deletingUser by remember { mutableStateOf<UserProfile?>(null) }
+    var exportAuditLogsRequest by remember { mutableStateOf<Pair<List<AuditLog>, String>?>(null) }
+    var deletingAuditLog by remember { mutableStateOf<AuditLog?>(null) }
+    var clearingAuditLogs by remember { mutableStateOf<List<AuditLog>?>(null) }
+    var userSearchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedRoleFilter by rememberSaveable { mutableStateOf<UserRole?>(null) }
+    var selectedAuditCategory by rememberSaveable { mutableStateOf(AuditCategoryFilter.ALL) }
 
     val agendas = (agendasState as? UiState.Success)?.data ?: emptyList()
+    val detailAgenda = agendas.firstOrNull { it.id == detailAgendaId }
     val qrPreviewAgenda = agendas.firstOrNull { it.id == qrPreviewAgendaId }
+    val pendingResetCount = ((passwordResetRequestsState as? UiState.Success)?.data ?: emptyList())
+        .count { it.parsedStatus == ResetRequestStatus.PENDING }
+
+    LaunchedEffect(focusedAgendaId, agendas) {
+        val targetId = focusedAgendaId ?: return@LaunchedEffect
+        if (agendas.any { it.id == targetId }) {
+            subTab = 0
+            detailAgendaId = targetId
+            onClearFocusedAgenda()
+        }
+    }
+
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val showCreateAgendaFab = effectiveSubTab == 0 && role.canManageAgendasAndQr
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = navBarBottom + if (showCreateAgendaFab) 180.dp else 116.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (effectiveSubTab == 0) "Agenda Rapat & Presensi" else "Panel Super Admin & Audit",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.semantics { heading() }
-                    )
-                    if (showAdminTab) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = when (effectiveSubTab) {
+                                1 -> "Kelola Akun"
+                                2 -> "Audit Log"
+                                else -> "Agenda & Presensi"
+                            },
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        Text(
+                            text = when (effectiveSubTab) {
+                                1 -> "Atur akun anggota & reset password"
+                                2 -> "Riwayat aktivitas organisasi"
+                                else -> "Jadwal rapat & rekap kehadiran"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (showAdminChips) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
                                 selected = effectiveSubTab == 0,
                                 onClick = { subTab = 0 },
-                                label = { Text("Agenda & QR") },
+                                label = { Text("Agenda") },
                                 leadingIcon = {
                                     Icon(Icons.Filled.EventNote, contentDescription = null, modifier = Modifier.size(16.dp))
                                 },
                                 modifier = Modifier
-                                    .weight(1f)
                                     .minimumInteractiveComponentSize()
                                     .testTag("subtab_agenda")
                             )
-                            FilterChip(
-                                selected = effectiveSubTab == 1,
-                                onClick = { subTab = 1 },
-                                label = { Text("Super Admin") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("subtab_super_admin")
-                            )
+                            if (showManageUsersTab) {
+                                FilterChip(
+                                    selected = effectiveSubTab == 1,
+                                    onClick = { subTab = 1 },
+                                    label = {
+                                        Text(
+                                            if (pendingResetCount > 0) "Kelola Akun ($pendingResetCount)"
+                                            else "Kelola Akun"
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("subtab_super_admin")
+                                )
+                            }
+                            if (showAuditLogTab) {
+                                FilterChip(
+                                    selected = effectiveSubTab == 2,
+                                    onClick = { subTab = 2 },
+                                    label = { Text("Audit Log") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("subtab_audit_log")
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (effectiveSubTab == 0) {
-                when (agendasState) {
-                    UiState.Loading -> {
-                        item {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                                contentAlignment = Alignment.Center
-                            ) { CircularProgressIndicator() }
+            when (effectiveSubTab) {
+                0 -> {
+                    when (agendasState) {
+                        UiState.Loading -> {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                    contentAlignment = Alignment.Center
+                                ) { CircularProgressIndicator() }
+                            }
                         }
-                    }
-                    is UiState.Error -> {
-                        item {
-                            EmptyStateCard(
-                                icon = Icons.Filled.EventNote,
-                                title = "Gagal Memuat Agenda",
-                                subtitle = agendasState.message
-                            )
-                        }
-                    }
-                    is UiState.Success -> {
-                        if (agendas.isEmpty()) {
+                        is UiState.Error -> {
                             item {
                                 EmptyStateCard(
                                     icon = Icons.Filled.EventNote,
-                                    title = "Belum Ada Agenda Rapat",
-                                    subtitle = "Sekretaris, Ketua, atau Super Admin dapat membuat agenda beserta QR presensi di sini."
-                                )
-                            }
-                        } else {
-                            items(agendas, key = { it.id }) { agenda ->
-                                AgendaCard(
-                                    agenda = agenda,
-                                    canManageQr = role.canManageAgendasAndQr,
-                                    canEditRoster = role.canEditManualAttendance,
-                                    canDelete = role.canDeleteAgendas,
-                                    onShowQr = { qrPreviewAgendaId = agenda.id },
-                                    onOpenRoster = { onOpenRoster(agenda) },
-                                    onOpenExport = { exportAgenda = agenda },
-                                    onDelete = { deletingAgenda = agenda }
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                // Super Admin User Management & Audit Feed
-                if (role.canManageUsers) {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Manajemen Akun Anggota & Pengurus",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Button(
-                                onClick = { showCreateUserDialog = true },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("add_user_button")
-                            ) {
-                                Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Tambah Akun")
-                            }
-                        }
-                    }
-
-                    when (allUsersState) {
-                        UiState.Loading -> item { CircularProgressIndicator() }
-                        is UiState.Error -> {
-                            item {
-                                EmptyStateCard(
-                                    icon = Icons.Filled.Group,
-                                    title = "Gagal Memuat Daftar Akun",
-                                    subtitle = allUsersState.message
+                                    title = "Gagal Memuat Agenda",
+                                    subtitle = agendasState.message
                                 )
                             }
                         }
                         is UiState.Success -> {
-                            items(allUsersState.data, key = { it.id }) { user ->
-                                val isSelf = user.id == profile.id
-                                val canDeleteUser = !isSelf && user.parsedRole != UserRole.SUPER_ADMIN
-                                UserAdminCard(
-                                    user = user,
-                                    isSelf = isSelf,
-                                    canDelete = canDeleteUser,
-                                    onEdit = { editingUser = user },
-                                    onDelete = { deletingUser = user }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (role.canViewAuditLogs) {
-                    item {
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Audit Log Aktivitas Penting",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    }
-                    when (auditLogsState) {
-                        UiState.Loading -> item { CircularProgressIndicator() }
-                        is UiState.Error -> {
-                            item {
-                                Text(auditLogsState.message, color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        is UiState.Success -> {
-                            if (auditLogsState.data.isEmpty()) {
+                            if (agendas.isEmpty()) {
                                 item {
                                     EmptyStateCard(
-                                        icon = Icons.Filled.History,
-                                        title = "Belum Ada Catatan Audit",
-                                        subtitle = "Setiap pembuatan akun, perubahan kas, QR, dan edit presensi tercatat di sini."
+                                        icon = Icons.Filled.EventNote,
+                                        title = "Belum Ada Agenda Rapat",
+                                        subtitle = "Sekretaris, Ketua, atau Super Admin dapat membuat agenda beserta QR presensi di sini."
                                     )
                                 }
                             } else {
-                                items(auditLogsState.data, key = { it.id }) { log ->
-                                    AuditLogCard(log = log)
+                                items(agendas, key = { it.id }) { agenda ->
+                                    AgendaCard(
+                                        agenda = agenda,
+                                        canManageQr = role.canManageAgendasAndQr,
+                                        canEditRoster = role.canEditManualAttendance,
+                                        canDelete = role.canDeleteAgendas,
+                                        onClick = { detailAgendaId = agenda.id },
+                                        onShowQr = { qrPreviewAgendaId = agenda.id },
+                                        onOpenRoster = { onOpenRoster(agenda) },
+                                        onOpenExport = { exportAgenda = agenda },
+                                        onDelete = { deletingAgenda = agenda }
+                                    )
                                 }
                             }
                         }
                     }
+                }
+                1 -> {
+                    superAdminAccountsSection(
+                        currentProfile = profile,
+                        allUsersState = allUsersState,
+                        passwordResetRequestsState = passwordResetRequestsState,
+                        searchQuery = userSearchQuery,
+                        onSearchQueryChange = { userSearchQuery = it },
+                        selectedRoleFilter = selectedRoleFilter,
+                        onRoleFilterChange = { selectedRoleFilter = it },
+                        onOpenCreateUser = { showCreateUserDialog = true },
+                        onEditUser = { editingUser = it },
+                        onResetPassword = { resettingPasswordUser = it },
+                        onDeleteUser = { deletingUser = it },
+                        onResolveResetRequest = onResolvePasswordResetRequest,
+                        onDeleteResetRequest = onDeletePasswordResetRequest,
+                        isBusy = isBusy
+                    )
+                }
+                2 -> {
+                    auditLogsSection(
+                        auditLogsState = auditLogsState,
+                        selectedCategory = selectedAuditCategory,
+                        onCategoryChange = { selectedAuditCategory = it },
+                        isBusy = isBusy,
+                        onOpenExportPdf = { filteredLogs, category ->
+                            exportAuditLogsRequest = filteredLogs to category.labelId
+                        },
+                        onDeleteLog = { deletingAuditLog = it },
+                        onRequestClearAllLogs = { allLogs -> clearingAuditLogs = allLogs }
+                    )
                 }
             }
         }
 
-        if (effectiveSubTab == 0 && role.canManageAgendasAndQr) {
+        if (showCreateAgendaFab) {
             FloatingActionButton(
                 onClick = { showCreateAgendaDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 104.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 108.dp)
                     .testTag("add_agenda_fab")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "Buat agenda rapat baru")
@@ -364,6 +411,37 @@ fun AgendaScreen(
                     showCreateAgendaDialog = false
                     qrPreviewAgendaId = created.id
                 }
+            }
+        )
+    }
+
+    detailAgenda?.let { agenda ->
+        AgendaDetailBottomSheet(
+            agenda = agenda,
+            canManageQr = role.canManageAgendasAndQr,
+            canEditRoster = role.canEditManualAttendance,
+            canDelete = role.canDeleteAgendas,
+            canScanQr = role.canScanQrForSelf,
+            onDismiss = { detailAgendaId = null },
+            onShowQr = {
+                detailAgendaId = null
+                qrPreviewAgendaId = agenda.id
+            },
+            onOpenRoster = {
+                detailAgendaId = null
+                onOpenRoster(agenda)
+            },
+            onOpenExport = {
+                detailAgendaId = null
+                exportAgenda = agenda
+            },
+            onOpenScanQr = {
+                detailAgendaId = null
+                onOpenScanQr()
+            },
+            onDelete = {
+                detailAgendaId = null
+                deletingAgenda = agenda
             }
         )
     }
@@ -413,10 +491,10 @@ fun AgendaScreen(
     }
 
     editingUser?.let { user ->
-        val canDeleteUser = user.id != profile.id && user.parsedRole != UserRole.SUPER_ADMIN
+        val canManageTarget = user.id != profile.id && user.parsedRole != UserRole.SUPER_ADMIN
         EditUserRoleDialog(
             targetUser = user,
-            canDelete = canDeleteUser,
+            canManageTarget = canManageTarget,
             isBusy = isBusy,
             onDismiss = { editingUser = null },
             onSave = { newRole, active, requirePassChange ->
@@ -424,9 +502,26 @@ fun AgendaScreen(
                     editingUser = null
                 }
             },
+            onRequestResetPassword = {
+                editingUser = null
+                resettingPasswordUser = user
+            },
             onRequestDelete = {
                 editingUser = null
                 deletingUser = user
+            }
+        )
+    }
+
+    resettingPasswordUser?.let { user ->
+        ResetUserPasswordDialog(
+            targetUser = user,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) resettingPasswordUser = null },
+            onConfirmReset = { newTempPassword ->
+                onResetMemberPassword(user, newTempPassword) {
+                    resettingPasswordUser = null
+                }
             }
         )
     }
@@ -458,6 +553,43 @@ fun AgendaScreen(
             }
         )
     }
+
+    exportAuditLogsRequest?.let { (logsToExport, filterLabel) ->
+        ExportReportSheet(
+            title = "Ekspor PDF Audit Log",
+            subtitle = "Filter aktif: $filterLabel (${logsToExport.size} catatan)",
+            showCsvOptions = false,
+            onDismiss = { exportAuditLogsRequest = null },
+            onSave = { onSaveAuditLogsPdf(logsToExport, filterLabel) },
+            onShare = { onShareAuditLogsPdf(logsToExport, filterLabel) }
+        )
+    }
+
+    deletingAuditLog?.let { log ->
+        DeleteAuditLogConfirmationDialog(
+            log = log,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) deletingAuditLog = null },
+            onConfirmDelete = {
+                onDeleteAuditLog(log) {
+                    deletingAuditLog = null
+                }
+            }
+        )
+    }
+
+    clearingAuditLogs?.let { logs ->
+        ClearAllAuditLogsConfirmationDialog(
+            totalCount = logs.size,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) clearingAuditLogs = null },
+            onConfirmClear = {
+                onClearAllAuditLogs(logs) {
+                    clearingAuditLogs = null
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -466,6 +598,7 @@ private fun AgendaCard(
     canManageQr: Boolean,
     canEditRoster: Boolean,
     canDelete: Boolean,
+    onClick: () -> Unit,
     onShowQr: () -> Unit,
     onOpenRoster: () -> Unit,
     onOpenExport: () -> Unit,
@@ -479,7 +612,10 @@ private fun AgendaCard(
         border = BorderStroke(
             1.dp,
             if (agenda.qrActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier
@@ -715,6 +851,8 @@ private fun RosterAttendanceSheet(
                 onValueChange = { searchQuery = it },
                 label = { Text("Cari nama atau username...") },
                 singleLine = true,
+                shape = BamperTextFieldShape,
+                colors = bamperOutlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -853,6 +991,8 @@ private fun ManualAttendanceDialog(
                     onValueChange = { note = it },
                     label = { Text("Alasan / Catatan (misal: Kamera gagal scan / Izin kuliah)") },
                     maxLines = 2,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -898,6 +1038,8 @@ private fun CreateAgendaDialog(
                     onValueChange = { title = it; localError = null },
                     label = { Text("Judul Rapat / Kegiatan") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("agenda_title_input")
@@ -907,6 +1049,8 @@ private fun CreateAgendaDialog(
                     onValueChange = { locationName = it; localError = null },
                     label = { Text("Lokasi Kegiatan") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -914,6 +1058,8 @@ private fun CreateAgendaDialog(
                     onValueChange = { description = it },
                     label = { Text("Agenda Pembahasan") },
                     maxLines = 2,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Pilih Hari", style = MaterialTheme.typography.labelLarge)
@@ -986,128 +1132,6 @@ private fun CreateAgendaDialog(
 }
 
 @Composable
-private fun UserAdminCard(
-    user: UserProfile,
-    isSelf: Boolean,
-    canDelete: Boolean,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val bamperColors = LocalBamperColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = bamperColors.cardShadowElevation,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !isSelf, onClick = onEdit)
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (isSelf) "${user.fullName} (Anda)" else user.fullName,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "@${user.username}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RoleBadgeChip(role = user.parsedRole)
-                    if (!user.active) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "Nonaktif",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    } else if (user.mustChangePassword) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = bamperColors.warning.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "Belum Ganti Password",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = bamperColors.warning,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-            if (!isSelf) {
-                IconButton(
-                    onClick = onEdit,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("edit_user_button_${user.username}")
-                ) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit hak akses ${user.fullName}")
-                }
-            }
-            if (canDelete) {
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("delete_user_button_${user.username}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Hapus akun ${user.fullName}",
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AuditLogCard(log: AuditLog) {
-    val bamperColors = LocalBamperColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shadowElevation = bamperColors.cardShadowElevation,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(log.action, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                RoleBadgeChip(role = log.parsedRole)
-            }
-            Text(log.targetSummary, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = "Oleh ${log.actorName} • ${formatDateTime(log.createdAt?.toDate()?.time ?: 0L)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
 private fun CreateUserDialog(
     isBusy: Boolean,
     onDismiss: () -> Unit,
@@ -1132,6 +1156,8 @@ private fun CreateUserDialog(
                     onValueChange = { fullName = it; localError = null },
                     label = { Text("Nama Lengkap") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1139,6 +1165,8 @@ private fun CreateUserDialog(
                     onValueChange = { username = it; localError = null },
                     label = { Text("Username (huruf/angka/._)") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -1147,6 +1175,8 @@ private fun CreateUserDialog(
                     label = { Text("Password Sementara (min. 6)") },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Pilih Jabatan / Role", style = MaterialTheme.typography.labelLarge)
@@ -1194,10 +1224,11 @@ private fun CreateUserDialog(
 @Composable
 private fun EditUserRoleDialog(
     targetUser: UserProfile,
-    canDelete: Boolean,
+    canManageTarget: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (UserRole, Boolean, Boolean) -> Unit,
+    onRequestResetPassword: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     var selectedRole by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.parsedRole) }
@@ -1208,7 +1239,10 @@ private fun EditUserRoleDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit Akun @${targetUser.username}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(targetUser.fullName, style = MaterialTheme.typography.titleSmall)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Role / Jabatan", style = MaterialTheme.typography.labelLarge)
@@ -1240,8 +1274,24 @@ private fun EditUserRoleDialog(
                     Text("Wajib ganti password", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = requirePassChange, onCheckedChange = { requirePassChange = it })
                 }
-                if (canDelete) {
+                if (canManageTarget) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedButton(
+                        onClick = onRequestResetPassword,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_dialog_reset_password_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LockReset,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Reset Password Akun")
+                    }
                     OutlinedButton(
                         onClick = onRequestDelete,
                         enabled = !isBusy,
@@ -1270,6 +1320,92 @@ private fun EditUserRoleDialog(
                 onClick = { onSave(selectedRole, active, requirePassChange) },
                 enabled = !isBusy
             ) { Text("Simpan") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun ResetUserPasswordDialog(
+    targetUser: UserProfile,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmReset: (String) -> Unit
+) {
+    var temporaryPassword by rememberSaveable(targetUser.id) { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.LockReset,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Reset Password @${targetUser.username}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "${targetUser.fullName} (${targetUser.parsedRole.labelId})",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Text(
+                    text = "Masukkan sandi sementara baru. Akun, jabatan, dan seluruh riwayat presensi/polling tetap tersimpan, dan pengguna wajib mengganti sandi saat login berikutnya.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = temporaryPassword,
+                    onValueChange = { temporaryPassword = it; localError = null },
+                    label = { Text("Password Sementara Baru (min. 6)") },
+                    singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (passwordVisible) "Sembunyikan sandi" else "Tampilkan sandi"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("reset_user_temp_password_input")
+                )
+                if (!localError.isNullOrBlank()) {
+                    Text(
+                        text = localError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = temporaryPassword.trim()
+                    if (trimmed.length < 6) {
+                        localError = "Password sementara minimal 6 karakter."
+                    } else {
+                        onConfirmReset(trimmed)
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier.testTag("confirm_reset_user_password_button")
+            ) {
+                Text(if (isBusy) "Mereset..." else "Simpan Sandi Baru")
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
@@ -1385,3 +1521,287 @@ private fun DeleteAgendaConfirmationDialog(
         }
     )
 }
+
+@Composable
+private fun DeleteAuditLogConfirmationDialog(
+    log: AuditLog,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Hapus Catatan Audit?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = log.action,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = log.targetSummary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Catatan audit ini akan dihapus permanen dari database dan tidak dapat dikembalikan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmDelete,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_delete_audit_log_button")
+            ) {
+                Text(if (isBusy) "Menghapus..." else "Hapus")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ClearAllAuditLogsConfirmationDialog(
+    totalCount: Int,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmClear: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteSweep,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Bersihkan Semua Audit Log?") },
+        text = {
+            Text(
+                text = "Seluruh $totalCount catatan audit log yang tersimpan akan dihapus permanen dari database. Pastikan Anda sudah mengekspor laporan PDF terlebih dahulu jika masih diperlukan.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmClear,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier.testTag("confirm_clear_all_audit_logs_button")
+            ) {
+                Text(if (isBusy) "Membersihkan..." else "Bersihkan Semua")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AgendaDetailBottomSheet(
+    agenda: Agenda,
+    canManageQr: Boolean,
+    canEditRoster: Boolean,
+    canDelete: Boolean,
+    canScanQr: Boolean,
+    onDismiss: () -> Unit,
+    onShowQr: () -> Unit,
+    onOpenRoster: () -> Unit,
+    onOpenExport: () -> Unit,
+    onOpenScanQr: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val bamperColors = LocalBamperColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Detail Agenda Rapat",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (agenda.qrActive) {
+                        bamperColors.income.copy(alpha = if (bamperColors.isDark) 0.16f else 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ) {
+                    Text(
+                        text = if (agenda.qrActive) "QR Aktif" else "QR Ditutup",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (agenda.qrActive) bamperColors.income else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = agenda.title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Waktu: ${formatDateTime(agenda.eventAt?.toDate()?.time ?: 0L)}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Lokasi: ${agenda.locationName}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Kehadiran: ${agenda.attendanceCount} anggota hadir",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Dibuat oleh: ${agenda.createdByName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Pembahasan & Keterangan",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = agenda.description.ifBlank { "Tidak ada keterangan pembahasan tambahan." },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            if (canScanQr && agenda.qrActive) {
+                Button(
+                    onClick = onOpenScanQr,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Scan QR Presensi Sekarang")
+                }
+            }
+
+            if (canManageQr || canEditRoster) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canManageQr) {
+                        Button(
+                            onClick = onShowQr,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Kode QR")
+                        }
+                    }
+                    if (canEditRoster) {
+                        OutlinedButton(
+                            onClick = onOpenRoster,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Daftar Hadir")
+                        }
+                    }
+                }
+                if (canEditRoster) {
+                    OutlinedButton(
+                        onClick = onOpenExport,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Ekspor Rekap Presensi (PDF / CSV)")
+                    }
+                }
+            }
+
+            if (canDelete) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hapus Agenda Permanen")
+                }
+            }
+        }
+    }
+}
+

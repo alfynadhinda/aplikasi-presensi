@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "BAMPER CONNECT"
+rootProject.name = "Bamper Connect"
 
 include(":app")

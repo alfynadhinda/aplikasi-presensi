@@ -95,14 +95,28 @@ class AuthRepository(
             return Result.failure(IllegalArgumentException("Password minimal 6 karakter."))
         }
         return try {
-            val syntheticEmail = usernameToEmail(username)
-            auth.signInWithEmailAndPassword(syntheticEmail, password).await()
+            val resolvedEmail = resolveAuthEmailForUsername(username)
+            auth.signInWithEmailAndPassword(resolvedEmail, password).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w("AuthRepo", "Sign-in rejected: ${e.message}")
             Result.failure(IllegalStateException(translateAuthError(e), e))
+        }
+    }
+
+    private suspend fun resolveAuthEmailForUsername(username: String): String {
+        val fallback = usernameToEmail(username)
+        return try {
+            val snap = try {
+                db.collection("usernames").document(username).get(Source.SERVER).await()
+            } catch (_: Exception) {
+                db.collection("usernames").document(username).get().await()
+            }
+            snap.getString("authEmail")?.takeIf { it.isNotBlank() } ?: fallback
+        } catch (_: Exception) {
+            fallback
         }
     }
 
@@ -224,6 +238,7 @@ class AuthRepository(
             usernameRef,
             mapOf(
                 "uid" to uid,
+                "authEmail" to usernameToEmail(username),
                 "active" to true,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -311,11 +326,26 @@ class AuthRepository(
             // Use a secondary FirebaseApp so the Super Admin stays signed in on primary Auth
             val secondaryApp = getOrCreateProvisionerApp()
             val secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
-            val newUid = try {
-                val created = secondaryAuth
-                    .createUserWithEmailAndPassword(usernameToEmail(username), temporaryPassword)
-                    .await()
-                created.user?.uid ?: throw IllegalStateException("UID akun baru tidak tersedia.")
+            val (newUid, usedAuthEmail) = try {
+                val primaryEmail = usernameToEmail(username)
+                try {
+                    val created = secondaryAuth
+                        .createUserWithEmailAndPassword(primaryEmail, temporaryPassword)
+                        .await()
+                    val uid = created.user?.uid ?: throw IllegalStateException("UID akun baru tidak tersedia.")
+                    uid to primaryEmail
+                } catch (e: FirebaseAuthException) {
+                    if (e.errorCode == "ERROR_EMAIL_ALREADY_IN_USE") {
+                        val aliasEmail = "$username.u${System.currentTimeMillis()}@bamper08.internal"
+                        val created = secondaryAuth
+                            .createUserWithEmailAndPassword(aliasEmail, temporaryPassword)
+                            .await()
+                        val uid = created.user?.uid ?: throw IllegalStateException("UID akun baru tidak tersedia.")
+                        uid to aliasEmail
+                    } else {
+                        throw e
+                    }
+                }
             } finally {
                 secondaryAuth.signOut()
             }
@@ -337,6 +367,7 @@ class AuthRepository(
                 db.collection("usernames").document(username),
                 mapOf(
                     "uid" to newUid,
+                    "authEmail" to usedAuthEmail,
                     "active" to true,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -360,6 +391,270 @@ class AuthRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "users")
             Result.failure(IllegalStateException(translateAuthError(e), e))
+        }
+    }
+
+    suspend fun resetMemberPasswordInApp(
+        targetUser: UserProfile,
+        newTemporaryPassword: String,
+        actor: UserProfile
+    ): Result<Unit> {
+        var currentPath = "users/${targetUser.id}"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Super Admin harus login."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak mengganti password akun lain."
+            }
+            if (targetUser.id == adminUid || targetUser.parsedRole == UserRole.SUPER_ADMIN) {
+                return Result.failure(
+                    IllegalStateException("Gunakan menu Ubah Password di profil untuk mengganti password Super Admin.")
+                )
+            }
+            val username = normalizeUsername(targetUser.username)
+            require(isValidUsername(username) && targetUser.id.isNotBlank()) {
+                "Data akun target tidak valid."
+            }
+            require(newTemporaryPassword.length >= 6) {
+                "Password sementara minimal 6 karakter."
+            }
+
+            // 1. Provision a fresh Auth credential on secondary app without disturbing Super Admin session
+            val newAuthEmail = "$username.r${System.currentTimeMillis()}@bamper08.internal"
+            val secondaryApp = getOrCreateProvisionerApp()
+            val secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
+            val newUid = try {
+                val created = secondaryAuth
+                    .createUserWithEmailAndPassword(newAuthEmail, newTemporaryPassword)
+                    .await()
+                created.user?.uid ?: throw IllegalStateException("Gagal membuat kredensial password baru.")
+            } finally {
+                secondaryAuth.signOut()
+            }
+
+            val oldUid = targetUser.id
+
+            // 2. Create the new user profile first so rules referencing users/{newUid} succeed during migration
+            currentPath = "users/$newUid"
+            db.collection("users").document(newUid).set(
+                mapOf(
+                    "username" to username,
+                    "fullName" to targetUser.fullName,
+                    "role" to targetUser.role,
+                    "mustChangePassword" to true,
+                    "active" to true,
+                    "createdAt" to (targetUser.createdAt ?: FieldValue.serverTimestamp()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 3. Migrate attendance records (preserve status, method, notes, timestamps without altering attendanceCount)
+            currentPath = "agendas"
+            val agendasSnap = db.collection("agendas").get().await()
+            for (agendaDoc in agendasSnap.documents) {
+                val oldAttRef = agendaDoc.reference.collection("attendances").document(oldUid)
+                val oldAttSnap = oldAttRef.get().await()
+                if (!oldAttSnap.exists()) continue
+
+                val newAttRef = agendaDoc.reference.collection("attendances").document(newUid)
+                val payload = mutableMapOf<String, Any?>(
+                    "uid" to newUid,
+                    "memberName" to (oldAttSnap.getString("memberName") ?: targetUser.fullName),
+                    "username" to (oldAttSnap.getString("username") ?: username),
+                    "status" to (oldAttSnap.getString("status") ?: "HADIR"),
+                    "method" to (oldAttSnap.getString("method") ?: "MANUAL_ADMIN"),
+                    "note" to oldAttSnap.getString("note"),
+                    "editedByUid" to oldAttSnap.getString("editedByUid"),
+                    "editedByName" to oldAttSnap.getString("editedByName"),
+                    "scannedAt" to (oldAttSnap.getTimestamp("scannedAt") ?: FieldValue.serverTimestamp()),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+
+                val migBatch = db.batch()
+                migBatch.set(newAttRef, payload)
+                migBatch.delete(oldAttRef)
+                migBatch.commit().await()
+            }
+
+            // 4. Migrate poll votes (preserve vote choice & comment without altering vote totals)
+            currentPath = "polls"
+            val pollsSnap = db.collection("polls").get().await()
+            for (pollDoc in pollsSnap.documents) {
+                val oldVoteRef = pollDoc.reference.collection("votes").document(oldUid)
+                val oldVoteSnap = oldVoteRef.get().await()
+                if (!oldVoteSnap.exists()) continue
+
+                val newVoteRef = pollDoc.reference.collection("votes").document(newUid)
+                val votePayload = mapOf(
+                    "uid" to newUid,
+                    "voterName" to (oldVoteSnap.getString("voterName") ?: targetUser.fullName),
+                    "voterUsername" to (oldVoteSnap.getString("voterUsername") ?: username),
+                    "voterRole" to (oldVoteSnap.getString("voterRole") ?: targetUser.role),
+                    "optionId" to (oldVoteSnap.getString("optionId") ?: "opt_1"),
+                    "optionLabel" to (oldVoteSnap.getString("optionLabel") ?: "-"),
+                    "commentText" to (oldVoteSnap.getString("commentText") ?: ""),
+                    "votedAt" to (oldVoteSnap.getTimestamp("votedAt") ?: FieldValue.serverTimestamp())
+                )
+                val migBatch = db.batch()
+                migBatch.set(newVoteRef, votePayload)
+                migBatch.delete(oldVoteRef)
+                migBatch.commit().await()
+            }
+
+            // 5. Reassign finance transactions recordedByUid
+            currentPath = "transactions"
+            val txSnap = db.collection("transactions")
+                .whereEqualTo("recordedByUid", oldUid)
+                .get()
+                .await()
+            if (!txSnap.isEmpty) {
+                txSnap.documents.chunked(350).forEach { chunk ->
+                    val txBatch = db.batch()
+                    chunk.forEach { doc ->
+                        txBatch.update(
+                            doc.reference,
+                            mapOf(
+                                "recordedByUid" to newUid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    txBatch.commit().await()
+                }
+            }
+
+            // 6. Reassign announcements authorUid
+            currentPath = "announcements"
+            val annSnap = db.collection("announcements")
+                .whereEqualTo("authorUid", oldUid)
+                .get()
+                .await()
+            if (!annSnap.isEmpty) {
+                annSnap.documents.chunked(350).forEach { chunk ->
+                    val annBatch = db.batch()
+                    chunk.forEach { doc ->
+                        annBatch.update(
+                            doc.reference,
+                            mapOf(
+                                "authorUid" to newUid,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    annBatch.commit().await()
+                }
+            }
+
+            // 7. Mark any pending password reset requests for this username as RESOLVED
+            currentPath = "password_reset_requests"
+            val pendingResetSnap = db.collection("password_reset_requests")
+                .whereEqualTo("username", username)
+                .get()
+                .await()
+            val pendingDocs = pendingResetSnap.documents.filter {
+                it.getString("status") == "PENDING"
+            }
+            if (pendingDocs.isNotEmpty()) {
+                pendingDocs.chunked(350).forEach { chunk ->
+                    val resBatch = db.batch()
+                    chunk.forEach { doc ->
+                        resBatch.update(
+                            doc.reference,
+                            mapOf(
+                                "status" to "RESOLVED",
+                                "resolvedByUid" to adminUid,
+                                "resolvedByName" to actor.fullName,
+                                "resolvedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    resBatch.commit().await()
+                }
+            }
+
+            // 8. Point usernames/{username} to newUid + newAuthEmail, delete old profile, and record audit log
+            currentPath = "usernames/$username"
+            val usernameDocRef = db.collection("usernames").document(username)
+            val usernameExists = usernameDocRef.get().await().exists()
+            val finalBatch = db.batch()
+            if (usernameExists) {
+                finalBatch.update(
+                    usernameDocRef,
+                    mapOf(
+                        "uid" to newUid,
+                        "authEmail" to newAuthEmail,
+                        "active" to true
+                    )
+                )
+            } else {
+                finalBatch.set(
+                    usernameDocRef,
+                    mapOf(
+                        "uid" to newUid,
+                        "authEmail" to newAuthEmail,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            finalBatch.delete(db.collection("users").document(oldUid))
+            finalBatch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to adminUid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "RESET_PASSWORD",
+                    "targetSummary" to "Reset password akun @$username (${targetUser.fullName}) oleh Super Admin".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            finalBatch.commit().await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, currentPath)
+            Result.failure(IllegalStateException(translateAuthError(e), e))
+        }
+    }
+
+    suspend fun submitPasswordResetRequest(
+        rawUsername: String,
+        requesterName: String,
+        contactOrNote: String
+    ): Result<Unit> {
+        val username = normalizeUsername(rawUsername)
+        val cleanName = requesterName.trim()
+        val cleanNote = contactOrNote.trim()
+        if (!isValidUsername(username)) {
+            return Result.failure(
+                IllegalArgumentException("Username minimal 3 karakter (huruf kecil, angka, titik, atau garis bawah).")
+            )
+        }
+        if (cleanName.length !in 2..80) {
+            return Result.failure(IllegalArgumentException("Nama lengkap harus 2 sampai 80 karakter."))
+        }
+        if (cleanNote.length > 200) {
+            return Result.failure(IllegalArgumentException("Catatan atau kontak maksimal 200 karakter."))
+        }
+        return try {
+            db.collection("password_reset_requests").document().set(
+                mapOf(
+                    "username" to username,
+                    "requesterName" to cleanName,
+                    "contactOrNote" to cleanNote,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "password_reset_requests")
+            Result.failure(IllegalStateException(friendlyFirestoreMessage(e, "Gagal mengirim permintaan reset password."), e))
         }
     }
 

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,9 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
@@ -30,9 +36,11 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,9 +74,11 @@ import com.example.model.FinanceTransaction
 import com.example.model.TransactionType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.FinanceWaveChart
+import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
 import com.example.util.formatRupiah
 import com.example.util.formatShortDate
@@ -98,7 +109,9 @@ fun FinanceScreen(
     ) -> Unit,
     onDeleteTransaction: (FinanceTransaction) -> Unit,
     onSaveExport: (ExportFormat) -> Unit,
-    onShareExport: (ExportFormat, FinanceSummary) -> Unit
+    onShareExport: (ExportFormat, FinanceSummary) -> Unit,
+    focusedTransactionId: String? = null,
+    onClearFocusedTransaction: () -> Unit = {}
 ) {
     val bamperColors = LocalBamperColors.current
     val canEdit = profile.parsedRole.canManageFinance
@@ -108,8 +121,18 @@ fun FinanceScreen(
 
     var showExportSheet by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
+    var detailTransaction by remember { mutableStateOf<FinanceTransaction?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<FinanceTransaction?>(null) }
+
+    LaunchedEffect(focusedTransactionId, transactions) {
+        val targetId = focusedTransactionId ?: return@LaunchedEffect
+        val match = transactions.firstOrNull { it.id == targetId }
+        if (match != null) {
+            detailTransaction = match
+            onClearFocusedTransaction()
+        }
+    }
 
     val monthChoices = remember {
         val fmtKey = SimpleDateFormat("yyyy-MM", Locale.US)
@@ -120,12 +143,19 @@ fun FinanceScreen(
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = navBarBottom + if (canEdit) 180.dp else 116.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -136,18 +166,18 @@ fun FinanceScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Transparansi Keuangan",
+                            text = "Transparansi Kas",
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.semantics { heading() }
                         )
                         Text(
-                            text = if (canEdit) {
-                                "Kelola pemasukan & pengeluaran kas BAMPER '08"
-                            } else {
-                                "Laporan real-time kas dikelola Bendahara"
-                            },
+                            text = if (canEdit) "Catat pemasukan & pengeluaran kas" else "Pantau saldo kas secara real-time",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     OutlinedButton(
@@ -336,6 +366,7 @@ fun FinanceScreen(
                             TransactionItemCard(
                                 tx = tx,
                                 canEdit = canEdit,
+                                onClick = { detailTransaction = tx },
                                 onEdit = { editingTransaction = tx },
                                 onDelete = { deleteCandidate = tx }
                             )
@@ -365,7 +396,8 @@ fun FinanceScreen(
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 104.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 108.dp)
                     .testTag("add_transaction_fab")
             ) {
                 Icon(
@@ -422,6 +454,22 @@ fun FinanceScreen(
         )
     }
 
+    detailTransaction?.let { tx ->
+        TransactionDetailDialog(
+            tx = tx,
+            canEdit = canEdit,
+            onDismiss = { detailTransaction = null },
+            onEdit = {
+                detailTransaction = null
+                editingTransaction = tx
+            },
+            onDelete = {
+                detailTransaction = null
+                deleteCandidate = tx
+            }
+        )
+    }
+
     if (showExportSheet) {
         ExportReportSheet(
             title = "Ekspor Laporan Keuangan",
@@ -437,6 +485,7 @@ fun FinanceScreen(
 private fun TransactionItemCard(
     tx: FinanceTransaction,
     canEdit: Boolean,
+    onClick: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -448,7 +497,10 @@ private fun TransactionItemCard(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = bamperColors.cardShadowElevation,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -601,6 +653,8 @@ private fun TransactionEditorDialog(
                     onValueChange = { title = it; localError = null },
                     label = { Text("Judul Transaksi") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tx_title_input")
@@ -611,6 +665,8 @@ private fun TransactionEditorDialog(
                     label = { Text("Nominal (Rp)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("tx_amount_input")
@@ -634,6 +690,8 @@ private fun TransactionEditorDialog(
                     onValueChange = { category = it; localError = null },
                     label = { Text("Kategori") },
                     singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -641,6 +699,8 @@ private fun TransactionEditorDialog(
                     onValueChange = { notes = it },
                     label = { Text("Catatan (Opsional)") },
                     maxLines = 2,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (!localError.isNullOrBlank()) {
@@ -674,6 +734,114 @@ private fun TransactionEditorDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun TransactionDetailDialog(
+    tx: FinanceTransaction,
+    canEdit: Boolean,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val bamperColors = LocalBamperColors.current
+    val isIncome = tx.parsedType == TransactionType.INCOME
+    val accent = if (isIncome) bamperColors.income else bamperColors.expense
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Detail Transaksi Kas") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accent.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = tx.parsedType.labelId,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = accent,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                Text(
+                    text = "${if (isIncome) "+" else "-"}${formatRupiah(tx.amount)}",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = accent
+                )
+                Text(
+                    text = tx.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Kategori: ${tx.category}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Tanggal: ${formatShortDate(tx.transactionDate?.toDate()?.time ?: 0L)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Dicatat oleh: ${tx.recordedByName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (tx.notes.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Catatan",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = tx.notes,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                if (canEdit) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onEdit,
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Edit")
+                        }
+                        OutlinedButton(
+                            onClick = onDelete,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Hapus")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("Tutup") }
         }
     )
 }

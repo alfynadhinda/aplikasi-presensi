@@ -28,8 +28,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -262,6 +264,7 @@ fun FinanceWaveChart(
 fun ExportReportSheet(
     title: String,
     subtitle: String,
+    showCsvOptions: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (ExportFormat) -> Unit,
     onShare: (ExportFormat) -> Unit
@@ -316,37 +319,60 @@ fun ExportReportSheet(
                 }
             }
 
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Format Spreadsheet CSV (Excel / Google Sheets)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.secondary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onSave(ExportFormat.CSV); onDismiss() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
+            if (showCsvOptions) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Format Spreadsheet CSV (Excel / Google Sheets)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Simpan CSV")
-                }
-                OutlinedButton(
-                    onClick = { onShare(ExportFormat.CSV); onDismiss() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Bagikan CSV")
+                    OutlinedButton(
+                        onClick = { onSave(ExportFormat.CSV); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Simpan CSV")
+                    }
+                    OutlinedButton(
+                        onClick = { onShare(ExportFormat.CSV); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bagikan CSV")
+                    }
                 }
             }
         }
     }
 }
+
+val BamperTextFieldShape = RoundedCornerShape(14.dp)
+
+@Composable
+fun bamperOutlinedTextFieldColors(): TextFieldColors {
+    val isDark = LocalBamperColors.current.isDark
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+        disabledBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        errorBorderColor = MaterialTheme.colorScheme.error,
+        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (isDark) 0.48f else 0.42f
+        ),
+        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+            alpha = if (isDark) 0.28f else 0.25f
+        ),
+        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.4f)
+    )
+}
+

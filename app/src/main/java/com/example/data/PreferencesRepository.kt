@@ -59,4 +59,14 @@ class PreferencesRepository(private val context: Context) {
             prefs[key] = (current + ids).toList().takeLast(300).toSet()
         }
     }
+
+    suspend fun clearNotificationState(uid: String) {
+        context.bamperDataStore.edit { prefs ->
+            prefs.remove(notifiedIdsKey)
+            prefs.remove(lastNotifiedMillisKey)
+            if (uid.isNotBlank()) {
+                prefs.remove(dismissedNotifKey(uid))
+            }
+        }
+    }
 }

@@ -18,7 +18,7 @@
       "properties": {
         "username": { "type": "string" },
         "fullName": { "type": "string" },
-        "role": { "type": "string", "enum": ["SUPER_ADMIN", "KETUA", "SEKRETARIS", "BENDAHARA", "ANGGOTA"] },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "KETUA", "SEKRETARIS", "BENDAHARA", "BENDAHARA_RT", "ANGGOTA"] },
         "mustChangePassword": { "type": "boolean" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -92,7 +92,7 @@
     },
     "FinanceTransaction": {
       "title": "FinanceTransaction",
-      "description": "Individual income or expense entry managed by Bendahara or Super Admin.",
+      "description": "Individual income or expense entry recorded by Bendahara, Bendahara RT, or Super Admin and managed by Bendahara or Super Admin.",
       "type": "object",
       "properties": {
         "type": { "type": "string", "enum": ["INCOME", "EXPENSE"] },
@@ -145,7 +145,7 @@
     },
     "Announcement": {
       "title": "Announcement",
-      "description": "Organizational announcement created by Super Admin, Ketua, Sekretaris, or Bendahara for all users.",
+      "description": "Organizational announcement created by Super Admin, Ketua, Sekretaris, Bendahara, or Bendahara RT for all users.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },

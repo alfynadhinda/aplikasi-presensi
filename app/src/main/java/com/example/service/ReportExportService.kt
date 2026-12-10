@@ -20,6 +20,7 @@ import com.example.model.FinanceSummary
 import com.example.model.FinanceTransaction
 import com.example.model.RosterAttendanceItem
 import com.example.model.TransactionType
+import com.example.model.UserProfile
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
 import com.example.util.formatShortDate
@@ -146,6 +147,68 @@ class ReportExportService(private val context: Context) {
         runCatching {
             val file = createExportFile("Audit_Log_BAMPER08_${System.currentTimeMillis()}.pdf")
             FileOutputStream(file).use { writeAuditLogsPdfStream(it, logs, filterLabel) }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+    }
+
+    suspend fun writeMembersPdfToUri(
+        uri: Uri,
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Gagal membuka file tujuan.")
+            out.use { writeMembersPdfStream(it, users, filterLabel) }
+        }
+    }
+
+    suspend fun createShareableMembersPdf(
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = createExportFile("Daftar_Anggota_BAMPER08_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(file).use { writeMembersPdfStream(it, users, filterLabel) }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+    }
+
+    suspend fun writeMembersCsvToUri(
+        uri: Uri,
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Gagal membuka file tujuan.")
+            out.use { writeMembersCsvStream(it, users, filterLabel) }
+        }
+    }
+
+    suspend fun createShareableMembersCsv(
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = createExportFile("Daftar_Anggota_BAMPER08_${System.currentTimeMillis()}.csv")
+            FileOutputStream(file).use { writeMembersCsvStream(it, users, filterLabel) }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+    }
+
+    suspend fun writeMemberTemplateCsvToUri(uri: Uri): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Gagal membuka file tujuan.")
+            out.use { writeMemberTemplateCsvStream(it) }
+        }
+    }
+
+    suspend fun createShareableMemberTemplateCsv(): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = createExportFile("Template_Impor_Anggota_BAMPER08.csv")
+            FileOutputStream(file).use { writeMemberTemplateCsvStream(it) }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
     }
@@ -677,6 +740,153 @@ class ReportExportService(private val context: Context) {
                 ).joinToString(",")
             )
         }
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeMembersPdfStream(
+        output: OutputStream,
+        users: List<UserProfile>,
+        filterLabel: String
+    ) {
+        val doc = PdfDocument()
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 36f
+
+        val logoBitmap = BitmapFactory.decodeResource(context.resources, R.drawable.logo_bamper08)
+        var pageNumber = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        var canvas = page.canvas
+
+        val printTime = formatDateTime(System.currentTimeMillis())
+        var y = drawOfficialLetterhead(
+            canvas = canvas,
+            pageWidth = pageWidth,
+            margin = margin,
+            logo = logoBitmap,
+            reportTitle = "DAFTAR ANGGOTA & PENGURUS ORGANISASI",
+            subtitle = "Filter: $filterLabel • Dicetak: $printTime"
+        )
+
+        val activeCount = users.count { it.active }
+        val inactiveCount = users.size - activeCount
+        val pendingPassCount = users.count { it.mustChangePassword }
+
+        val summaryPaint = Paint().apply { color = Color.parseColor("#F1F4F6") }
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#C7A37B")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+        }
+        canvas.drawRoundRect(margin, y, pageWidth - margin, y + 48f, 8f, 8f, summaryPaint)
+        canvas.drawRoundRect(margin, y, pageWidth - margin, y + 48f, 8f, 8f, borderPaint)
+
+        val statPaint = Paint().apply {
+            color = Color.parseColor("#232736")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(
+            "Total Akun: ${users.size}   |   Aktif: $activeCount   |   Nonaktif: $inactiveCount   |   Wajib Ganti Sandi: $pendingPassCount",
+            margin + 14f,
+            y + 28f,
+            statPaint
+        )
+        y += 64f
+
+        val headerBg = Paint().apply { color = Color.parseColor("#232736") }
+        val headerText = Paint().apply {
+            color = Color.WHITE
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val rowText = Paint().apply {
+            color = Color.parseColor("#1E2430")
+            textSize = 8.5f
+        }
+        val altBg = Paint().apply { color = Color.parseColor("#F7F9FA") }
+
+        fun drawTableHeader(startY: Float): Float {
+            canvas.drawRect(margin, startY, pageWidth - margin, startY + 22f, headerBg)
+            canvas.drawText("No", margin + 6f, startY + 14f, headerText)
+            canvas.drawText("Nama Lengkap", margin + 32f, startY + 14f, headerText)
+            canvas.drawText("Username", margin + 194f, startY + 14f, headerText)
+            canvas.drawText("Jabatan / Role", margin + 292f, startY + 14f, headerText)
+            canvas.drawText("Status", margin + 394f, startY + 14f, headerText)
+            canvas.drawText("Sandi Awal", margin + 456f, startY + 14f, headerText)
+            return startY + 24f
+        }
+
+        y = drawTableHeader(y)
+
+        if (users.isEmpty()) {
+            canvas.drawText("Tidak ada akun anggota pada filter ini.", margin + 8f, y + 18f, rowText)
+        } else {
+            users.forEachIndexed { idx, user ->
+                if (y > pageHeight - 54f) {
+                    drawPageFooter(canvas, pageWidth, pageHeight, margin, pageNumber)
+                    doc.finishPage(page)
+                    pageNumber += 1
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                    canvas = page.canvas
+                    y = 40f
+                    y = drawTableHeader(y)
+                }
+                if (idx % 2 == 1) {
+                    canvas.drawRect(margin, y, pageWidth - margin, y + 20f, altBg)
+                }
+                canvas.drawText("${idx + 1}", margin + 6f, y + 13f, rowText)
+                canvas.drawText(user.fullName.take(26), margin + 32f, y + 13f, rowText)
+                canvas.drawText("@${user.username}".take(16), margin + 194f, y + 13f, rowText)
+                canvas.drawText(user.parsedRole.labelId.take(16), margin + 292f, y + 13f, rowText)
+                canvas.drawText(if (user.active) "Aktif" else "Nonaktif", margin + 394f, y + 13f, rowText)
+                canvas.drawText(if (user.mustChangePassword) "Wajib Ganti" else "Sudah Ganti", margin + 456f, y + 13f, rowText)
+                y += 20f
+            }
+        }
+
+        drawPageFooter(canvas, pageWidth, pageHeight, margin, pageNumber)
+        doc.finishPage(page)
+        doc.writeTo(output)
+        doc.close()
+        logoBitmap?.recycle()
+    }
+
+    private fun writeMembersCsvStream(
+        output: OutputStream,
+        users: List<UserProfile>,
+        filterLabel: String
+    ) {
+        val sb = StringBuilder()
+        sb.append('\uFEFF')
+        sb.appendLine("Daftar Anggota BAMPER '08 - Brigade Anak Muda Peduli Masyarakat")
+        sb.appendLine("Filter,${csvCell(filterLabel)}")
+        sb.appendLine("Dicetak,${csvCell(formatDateTime(System.currentTimeMillis()))}")
+        sb.appendLine("Total Akun,${users.size}")
+        sb.appendLine()
+        sb.appendLine("No,Nama Lengkap,Username,Jabatan,Kode Role,Status Akun,Wajib Ganti Password")
+        users.forEachIndexed { idx, user ->
+            sb.appendLine(
+                listOf(
+                    (idx + 1).toString(),
+                    csvCell(user.fullName),
+                    csvCell(user.username),
+                    csvCell(user.parsedRole.labelId),
+                    csvCell(user.parsedRole.name),
+                    csvCell(if (user.active) "Aktif" else "Nonaktif"),
+                    csvCell(if (user.mustChangePassword) "Ya" else "Tidak")
+                ).joinToString(",")
+            )
+        }
+        output.write(sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeMemberTemplateCsvStream(output: OutputStream) {
+        val sb = StringBuilder()
+        sb.append('\uFEFF')
+        sb.appendLine("username,nama_lengkap,role,password_sementara")
+        sb.appendLine("contoh.anggota1,Contoh Nama Anggota,ANGGOTA,bamper08")
+        sb.appendLine("contoh.bendahara.rt,Contoh Bendahara RT,BENDAHARA_RT,")
         output.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 

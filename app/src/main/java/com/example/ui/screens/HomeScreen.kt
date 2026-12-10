@@ -344,7 +344,7 @@ fun HomeScreen(
                             onClick = onOpenScanQr,
                             modifier = Modifier.weight(1f)
                         )
-                        if (profile.parsedRole.canManageFinance) {
+                        if (profile.parsedRole.canRecordFinance) {
                             QuickActionCard(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 title = "Kelola Kas",
@@ -450,7 +450,7 @@ fun HomeScreen(
                             EmptyStateCard(
                                 icon = Icons.Filled.Campaign,
                                 title = "Belum Ada Pengumuman",
-                                subtitle = "Pengumuman resmi dari Super Admin, Ketua, Sekretaris, atau Bendahara akan tampil langsung di sini."
+                                subtitle = "Pengumuman resmi dari Super Admin, Ketua, Sekretaris, Bendahara, atau Bendahara RT akan tampil langsung di sini."
                             )
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

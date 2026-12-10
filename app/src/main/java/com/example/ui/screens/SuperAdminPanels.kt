@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,16 +96,31 @@ fun LazyListScope.superAdminAccountsSection(
     selectedRoleFilter: UserRole?,
     onRoleFilterChange: (UserRole?) -> Unit,
     onOpenCreateUser: () -> Unit,
+    onOpenExportMembers: (List<UserProfile>, String) -> Unit,
+    onOpenDownloadCsvTemplate: () -> Unit,
+    onOpenImportCsv: () -> Unit,
     onEditUser: (UserProfile) -> Unit,
     onResetPassword: (UserProfile) -> Unit,
     onDeleteUser: (UserProfile) -> Unit,
     onResolveResetRequest: (PasswordResetRequest) -> Unit,
     onDeleteResetRequest: (PasswordResetRequest) -> Unit,
+    onRequestDatabaseReset: () -> Unit,
     isBusy: Boolean
 ) {
     val users = (allUsersState as? UiState.Success)?.data ?: emptyList()
     val resetRequests = (passwordResetRequestsState as? UiState.Success)?.data ?: emptyList()
     val pendingResetCount = resetRequests.count { it.parsedStatus == ResetRequestStatus.PENDING }
+    val filteredUsers = users.filter { user ->
+        val matchesRole = selectedRoleFilter == null || user.parsedRole == selectedRoleFilter
+        val matchesQuery = searchQuery.isBlank() ||
+            user.fullName.contains(searchQuery, ignoreCase = true) ||
+            user.username.contains(searchQuery, ignoreCase = true)
+        matchesRole && matchesQuery
+    }
+    val exportFilterLabel = buildString {
+        append(selectedRoleFilter?.labelId ?: "Semua Jabatan")
+        if (searchQuery.isNotBlank()) append(" • \"${searchQuery.trim()}\"")
+    }
 
     // 1. Summary Overview Card
     item(key = "admin_summary_card") {
@@ -233,6 +252,47 @@ fun LazyListScope.superAdminAccountsSection(
                 Text("Tambah Akun")
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { onOpenExportMembers(filteredUsers, exportFilterLabel) },
+                enabled = !isBusy && filteredUsers.isNotEmpty(),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("download_members_button")
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unduh Daftar (${filteredUsers.size})")
+            }
+            OutlinedButton(
+                onClick = onOpenDownloadCsvTemplate,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("download_member_csv_template_button")
+            ) {
+                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Template CSV")
+            }
+            OutlinedButton(
+                onClick = onOpenImportCsv,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("import_members_csv_button")
+            ) {
+                Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Impor CSV")
+            }
+        }
     }
 
     item(key = "users_search_and_filter") {
@@ -286,13 +346,6 @@ fun LazyListScope.superAdminAccountsSection(
             }
         }
         is UiState.Success -> {
-            val filteredUsers = users.filter { user ->
-                val matchesRole = selectedRoleFilter == null || user.parsedRole == selectedRoleFilter
-                val matchesQuery = searchQuery.isBlank() ||
-                    user.fullName.contains(searchQuery, ignoreCase = true) ||
-                    user.username.contains(searchQuery, ignoreCase = true)
-                matchesRole && matchesQuery
-            }
             if (filteredUsers.isEmpty()) {
                 item(key = "users_filtered_empty") {
                     EmptyStateCard(
@@ -318,6 +371,15 @@ fun LazyListScope.superAdminAccountsSection(
                 }
             }
         }
+    }
+
+    // 4. Danger Zone: Full Organization Database Cleanup (Keeping Super Admin)
+    item(key = "admin_danger_zone_card") {
+        Spacer(Modifier.height(8.dp))
+        SuperAdminDangerZoneCard(
+            isBusy = isBusy,
+            onClickReset = onRequestDatabaseReset
+        )
     }
 }
 
@@ -879,6 +941,80 @@ private fun AuditLogCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun SuperAdminDangerZoneCard(
+    isBusy: Boolean,
+    onClickReset: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("super_admin_danger_zone_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Zona Berbahaya • Reset Database",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = "Khusus Super Admin untuk membersihkan data uji coba",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Text(
+                text = "Menghapus seluruh akun anggota non-Super Admin, agenda & presensi, transaksi kas (saldo kembali ke Rp 0), polling, pengumuman, notifikasi, permintaan reset sandi, dan seluruh Audit Log. Akun Super Admin tetap dipertahankan agar dapat langsung login kembali.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Button(
+                onClick = onClickReset,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_reset_database_dialog_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteSweep,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Bersihkan Database (Sisakan Super Admin)")
+            }
         }
     }
 }

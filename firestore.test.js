@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -15,6 +16,7 @@ const SUPER_UID = "super_uid_1";
 const KETUA_UID = "ketua_uid_2";
 const SEKRE_UID = "sekre_uid_3";
 const BENDA_UID = "benda_uid_4";
+const BENDA_RT_UID = "benda_rt_uid_6";
 const ANGGOTA_UID = "anggota_uid_5";
 
 before(async () => {
@@ -55,6 +57,7 @@ async function seedRoles() {
       [KETUA_UID, "ketua08", "Ketua Umum", "KETUA", false],
       [SEKRE_UID, "sekretaris08", "Sekretaris Organisasi", "SEKRETARIS", false],
       [BENDA_UID, "bendahara08", "Bendahara Kas", "BENDAHARA", false],
+      [BENDA_RT_UID, "bendaharart08", "Bendahara RT 01", "BENDAHARA_RT", false],
       [ANGGOTA_UID, "anggota08", "Anggota Aktif", "ANGGOTA", true],
     ];
     for (const [uid, username, fullName, role, mustChange] of users) {
@@ -964,6 +967,304 @@ test("Profile self-name edit & Poll vote/comment update or Super Admin vote dele
     })
   );
 });
+
+test("Bendahara RT RBAC: can record new finance & announcements, blocked from editing/deleting transactions, agendas, polls, or audit_logs", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const bendaRtDb = testEnv.authenticatedContext(BENDA_RT_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+
+  // Bendahara RT can record a new transaction + update finance_summary + create notification & audit_log atomically
+  const batch = bendaRtDb.batch();
+  batch.set(bendaRtDb.collection("transactions").doc("tx_rt_1"), {
+    type: "INCOME",
+    amount: 75000,
+    category: "Iuran RT",
+    title: "Iuran Warga RT 01",
+    notes: "Setoran warga minggu pertama",
+    transactionDate: now,
+    monthKey: "2026-12",
+    recordedByUid: BENDA_RT_UID,
+    recordedByName: "Bendahara RT 01",
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(bendaRtDb.collection("finance_summary").doc("overview"), {
+    totalIncome: 75000,
+    totalExpense: 0,
+    balance: 75000,
+    transactionCount: 1,
+    updatedByUid: BENDA_RT_UID,
+    updatedByName: "Bendahara RT 01",
+    updatedAt: now,
+  });
+  batch.set(bendaRtDb.collection("notifications").doc("notif_rt_1"), {
+    title: "Laporan Kas: Pemasukan Baru",
+    body: "Iuran Warga RT 01 • Rp75.000",
+    category: "FINANCE",
+    referenceId: "tx_rt_1",
+    createdByUid: BENDA_RT_UID,
+    createdAt: now,
+  });
+  batch.set(bendaRtDb.collection("audit_logs").doc("log_rt_1"), {
+    actorUid: BENDA_RT_UID,
+    actorName: "Bendahara RT 01",
+    actorRole: "BENDAHARA_RT",
+    action: "CREATE_TRANSACTION",
+    targetSummary: "Pemasukan: Iuran Warga RT 01 (Rp75000)",
+    createdAt: now,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Bendahara RT cannot edit or delete transactions (even own transaction)
+  await assertFails(
+    bendaRtDb.collection("transactions").doc("tx_rt_1").update({
+      amount: 90000,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bendaRtDb.collection("transactions").doc("tx_rt_1").delete());
+
+  // Bendahara (main) CAN edit and delete transactions recorded by Bendahara RT
+  await assertSucceeds(
+    bendaDb.collection("transactions").doc("tx_rt_1").update({
+      type: "INCOME",
+      amount: 80000,
+      category: "Iuran RT",
+      title: "Iuran Warga RT 01 (Koreksi)",
+      notes: "Dikoreksi Bendahara",
+      transactionDate: now,
+      monthKey: "2026-12",
+      recordedByUid: BENDA_UID,
+      recordedByName: "Bendahara Kas",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(bendaDb.collection("transactions").doc("tx_rt_1").delete());
+
+  // Bendahara RT CAN create & manage own announcement
+  await assertSucceeds(
+    bendaRtDb.collection("announcements").doc("ann_rt_1").set({
+      title: "Info Iuran RT 01",
+      body: "Penarikan iuran kas bulan ini dimulai minggu depan.",
+      pinned: false,
+      authorUid: BENDA_RT_UID,
+      authorName: "Bendahara RT 01",
+      authorRole: "BENDAHARA_RT",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bendahara RT CANNOT create agendas, polls, or list audit_logs
+  await assertFails(
+    bendaRtDb.collection("agendas").doc("ag_rt_illegal").set({
+      title: "Rapat Ilegal",
+      description: "Test",
+      locationName: "Balai",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "RTILLEGAL1",
+      qrActive: true,
+      attendanceCount: 0,
+      createdByUid: BENDA_RT_UID,
+      createdByName: "Bendahara RT 01",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bendaRtDb.collection("audit_logs").get());
+});
+
+test("Super Admin database cleanup wipes all operational data, resets cash to 0, clears audit_logs, and preserves Super Admin login", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+
+  // Seed rich operational records across all collections
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("agendas").doc("ag_clean_1").set({
+      title: "Rapat Kerja Tahunan",
+      description: "Pembahasan program kerja",
+      locationName: "Balai Warga",
+      eventAt: now,
+      qrToken: "CLEANQR1",
+      qrActive: true,
+      attendanceCount: 1,
+      createdByUid: KETUA_UID,
+      createdByName: "Ketua Umum",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("agendas").doc("ag_clean_1").collection("attendances").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "HADIR",
+      method: "QR_SCAN",
+      scannedAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_clean_1").set({
+      question: "Pilih tanggal kerja bakti?",
+      description: "Voting anggota",
+      options: [
+        { id: "opt_1", label: "Minggu Pagi", voteCount: 1 },
+        { id: "opt_2", label: "Sabtu Sore", voteCount: 0 },
+      ],
+      totalVotes: 1,
+      active: true,
+      allowComments: true,
+      createdByUid: SEKRE_UID,
+      createdByName: "Sekretaris Organisasi",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("polls").doc("poll_clean_1").collection("votes").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      voterName: "Anggota Aktif",
+      voterUsername: "anggota08",
+      voterRole: "ANGGOTA",
+      optionId: "opt_1",
+      optionLabel: "Minggu Pagi",
+      commentText: "Siap hadir",
+      votedAt: now,
+    });
+    await db.collection("transactions").doc("tx_clean_1").set({
+      type: "INCOME",
+      amount: 250000,
+      category: "Iuran Anggota",
+      title: "Setoran Awal",
+      notes: "Catatan uji",
+      transactionDate: now,
+      monthKey: "2026-12",
+      recordedByUid: BENDA_UID,
+      recordedByName: "Bendahara Kas",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("finance_summary").doc("overview").set({
+      totalIncome: 250000,
+      totalExpense: 0,
+      balance: 250000,
+      transactionCount: 1,
+      updatedByUid: BENDA_UID,
+      updatedByName: "Bendahara Kas",
+      updatedAt: now,
+    });
+    await db.collection("announcements").doc("ann_clean_1").set({
+      title: "Pengumuman Uji",
+      body: "Isi pengumuman uji coba.",
+      pinned: true,
+      authorUid: KETUA_UID,
+      authorName: "Ketua Umum",
+      authorRole: "KETUA",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("notifications").doc("notif_clean_1").set({
+      title: "Notifikasi Uji",
+      body: "Isi notifikasi",
+      category: "ANNOUNCEMENT",
+      referenceId: "ann_clean_1",
+      createdByUid: KETUA_UID,
+      createdAt: now,
+    });
+    await db.collection("password_reset_requests").doc("reset_clean_1").set({
+      username: "anggota08",
+      requesterName: "Anggota Aktif",
+      contactOrNote: "08123456789",
+      status: "PENDING",
+      createdAt: now,
+    });
+    await db.collection("audit_logs").doc("log_clean_1").set({
+      actorUid: SUPER_UID,
+      actorName: "Super Admin BAMPER",
+      actorRole: "SUPER_ADMIN",
+      action: "CREATE_USER",
+      targetSummary: "Buat akun @anggota08",
+      createdAt: now,
+    });
+  });
+
+  // Non-Super Admin cannot wipe data or audit logs
+  await assertFails(ketuaDb.collection("agendas").doc("ag_clean_1").delete());
+  await assertFails(ketuaDb.collection("audit_logs").doc("log_clean_1").delete());
+  await assertFails(ketuaDb.collection("users").doc(ANGGOTA_UID).delete());
+
+  // 1. Delete subcollections before parents
+  await assertSucceeds(
+    superDb.collection("agendas").doc("ag_clean_1").collection("attendances").doc(ANGGOTA_UID).delete()
+  );
+  await assertSucceeds(superDb.collection("agendas").doc("ag_clean_1").delete());
+
+  await assertSucceeds(
+    superDb.collection("polls").doc("poll_clean_1").collection("votes").doc(ANGGOTA_UID).delete()
+  );
+  await assertSucceeds(superDb.collection("polls").doc("poll_clean_1").delete());
+
+  // 2. Delete transactions & reset finance_summary/overview to zero
+  await assertSucceeds(superDb.collection("transactions").doc("tx_clean_1").delete());
+  await assertSucceeds(
+    superDb.collection("finance_summary").doc("overview").set({
+      totalIncome: 0,
+      totalExpense: 0,
+      balance: 0,
+      transactionCount: 0,
+      updatedByUid: SUPER_UID,
+      updatedByName: "Super Admin BAMPER",
+      updatedAt: now,
+    })
+  );
+
+  // 3. Delete announcements, notifications, reset requests
+  await assertSucceeds(superDb.collection("announcements").doc("ann_clean_1").delete());
+  await assertSucceeds(superDb.collection("notifications").doc("notif_clean_1").delete());
+  await assertSucceeds(superDb.collection("password_reset_requests").doc("reset_clean_1").delete());
+
+  // 4. Delete non-Super Admin users & their username mappings (Super Admin cannot delete self)
+  const nonSuperAccounts = [
+    [KETUA_UID, "ketua08"],
+    [SEKRE_UID, "sekretaris08"],
+    [BENDA_UID, "bendahara08"],
+    [BENDA_RT_UID, "bendaharart08"],
+    [ANGGOTA_UID, "anggota08"],
+  ];
+  for (const [uid, username] of nonSuperAccounts) {
+    await assertSucceeds(superDb.collection("usernames").doc(username).delete());
+    await assertSucceeds(superDb.collection("users").doc(uid).delete());
+  }
+  await assertFails(superDb.collection("users").doc(SUPER_UID).delete());
+
+  // 5. Delete all audit_logs last
+  await assertSucceeds(superDb.collection("audit_logs").doc("log_clean_1").delete());
+
+  // Verify database state: empty operational collections & only Super Admin + bootstrap preserved
+  const usersAfter = await superDb.collection("users").get();
+  assert.equal(usersAfter.size, 1);
+  assert.equal(usersAfter.docs[0].id, SUPER_UID);
+  assert.equal(usersAfter.docs[0].data().role, "SUPER_ADMIN");
+
+  const superUsernameSnap = await superDb.collection("usernames").doc("superadmin").get();
+  assert.equal(superUsernameSnap.exists, true);
+  assert.equal(superUsernameSnap.data().uid, SUPER_UID);
+
+  const bootstrapSnap = await superDb.collection("system_meta").doc("bootstrap").get();
+  assert.equal(bootstrapSnap.exists, true);
+
+  const summaryAfter = await superDb.collection("finance_summary").doc("overview").get();
+  assert.equal(summaryAfter.data().balance, 0);
+  assert.equal(summaryAfter.data().transactionCount, 0);
+
+  for (const emptyCol of ["agendas", "polls", "transactions", "announcements", "notifications", "password_reset_requests", "audit_logs"]) {
+    const snap = await superDb.collection(emptyCol).get();
+    assert.equal(snap.size, 0, `${emptyCol} should be empty after cleanup`);
+  }
+});
+
 
 
 

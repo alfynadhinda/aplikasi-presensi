@@ -20,6 +20,35 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Locale
+
+data class DatabaseCleanupResult(
+    val deletedUsersCount: Int,
+    val deletedUsernamesCount: Int,
+    val deletedAgendasCount: Int,
+    val deletedAttendancesCount: Int,
+    val deletedPollsCount: Int,
+    val deletedVotesCount: Int,
+    val deletedTransactionsCount: Int,
+    val deletedAnnouncementsCount: Int,
+    val deletedNotificationsCount: Int,
+    val deletedResetRequestsCount: Int,
+    val deletedAuditLogsCount: Int,
+    val preservedSuperAdminsCount: Int
+) {
+    val totalDeletedDocuments: Int
+        get() = deletedUsersCount +
+            deletedUsernamesCount +
+            deletedAgendasCount +
+            deletedAttendancesCount +
+            deletedPollsCount +
+            deletedVotesCount +
+            deletedTransactionsCount +
+            deletedAnnouncementsCount +
+            deletedNotificationsCount +
+            deletedResetRequestsCount +
+            deletedAuditLogsCount
+}
 
 class SuperAdminRepository(
     private val db: FirebaseFirestore,
@@ -444,6 +473,160 @@ class SuperAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetOrganizationDatabaseKeepingSuperAdmin(
+        actor: UserProfile,
+        onProgress: (String) -> Unit = {}
+    ): Result<DatabaseCleanupResult> {
+        var currentPath = "users"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak membersihkan seluruh database."
+            }
+
+            // 1. Read users first to strictly isolate Super Admin accounts and their usernames
+            onProgress("Memetakan akun Super Admin yang dipertahankan...")
+            currentPath = "users"
+            val usersSnap = db.collection("users").get().await()
+            val superAdminDocs = usersSnap.documents.filter { doc ->
+                doc.getString("role") == UserRole.SUPER_ADMIN.name || doc.id == adminUid
+            }
+            val protectedUsernames = superAdminDocs
+                .mapNotNull { doc ->
+                    doc.getString("username")
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
+                        ?.takeIf { it.isNotEmpty() }
+                }
+                .toSet()
+
+            val nonSuperAdminDocs = usersSnap.documents.filter { doc ->
+                doc.getString("role") != UserRole.SUPER_ADMIN.name && doc.id != adminUid
+            }
+            val usernamesToDelete = nonSuperAdminDocs
+                .mapNotNull { doc ->
+                    doc.getString("username")
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
+                        ?.takeIf { uname ->
+                            AuthRepository.isValidUsername(uname) && uname !in protectedUsernames
+                        }
+                }
+                .distinct()
+
+            // 2. Delete agenda attendances subcollections BEFORE deleting parent agendas
+            onProgress("Menghapus agenda rapat dan daftar presensi...")
+            currentPath = "agendas"
+            val agendasSnap = db.collection("agendas").get().await()
+            var deletedAttendancesCount = 0
+            for (agendaDoc in agendasSnap.documents) {
+                val attSnap = agendaDoc.reference.collection("attendances").get().await()
+                if (!attSnap.isEmpty) {
+                    commitDeletesInChunks(attSnap.documents.map { it.reference })
+                    deletedAttendancesCount += attSnap.size()
+                }
+            }
+            commitDeletesInChunks(agendasSnap.documents.map { it.reference })
+            val deletedAgendasCount = agendasSnap.size()
+
+            // 3. Delete poll votes subcollections BEFORE deleting parent polls
+            onProgress("Menghapus polling dan seluruh suara pemilih...")
+            currentPath = "polls"
+            val pollsSnap = db.collection("polls").get().await()
+            var deletedVotesCount = 0
+            for (pollDoc in pollsSnap.documents) {
+                val votesSnap = pollDoc.reference.collection("votes").get().await()
+                if (!votesSnap.isEmpty) {
+                    commitDeletesInChunks(votesSnap.documents.map { it.reference })
+                    deletedVotesCount += votesSnap.size()
+                }
+            }
+            commitDeletesInChunks(pollsSnap.documents.map { it.reference })
+            val deletedPollsCount = pollsSnap.size()
+
+            // 4. Delete all finance transactions and reset finance_summary/overview to zero
+            onProgress("Menghapus transaksi kas dan mereset saldo ke Rp 0...")
+            currentPath = "transactions"
+            val txSnap = db.collection("transactions").get().await()
+            commitDeletesInChunks(txSnap.documents.map { it.reference })
+            val deletedTransactionsCount = txSnap.size()
+
+            currentPath = "finance_summary/overview"
+            val safeActorName = actor.fullName.trim().take(80).let { name ->
+                if (name.length >= 2) name else "Super Admin"
+            }
+            db.collection("finance_summary").document("overview").set(
+                mapOf(
+                    "totalIncome" to 0L,
+                    "totalExpense" to 0L,
+                    "balance" to 0L,
+                    "transactionCount" to 0L,
+                    "updatedByUid" to adminUid,
+                    "updatedByName" to safeActorName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 5. Delete announcements, notifications, and password reset requests
+            onProgress("Menghapus pengumuman, notifikasi, dan permintaan reset...")
+            currentPath = "announcements"
+            val annSnap = db.collection("announcements").get().await()
+            commitDeletesInChunks(annSnap.documents.map { it.reference })
+            val deletedAnnouncementsCount = annSnap.size()
+
+            currentPath = "notifications"
+            val notifSnap = db.collection("notifications").get().await()
+            commitDeletesInChunks(notifSnap.documents.map { it.reference })
+            val deletedNotificationsCount = notifSnap.size()
+
+            currentPath = "password_reset_requests"
+            val resetSnap = db.collection("password_reset_requests").get().await()
+            commitDeletesInChunks(resetSnap.documents.map { it.reference })
+            val deletedResetRequestsCount = resetSnap.size()
+
+            // 6. Delete non-Super Admin username mappings and user profiles
+            onProgress("Menghapus akun anggota (menyisakan Super Admin)...")
+            currentPath = "usernames"
+            val usernameRefs = usernamesToDelete.map { uname ->
+                db.collection("usernames").document(uname)
+            }
+            commitDeletesInChunks(usernameRefs)
+
+            currentPath = "users"
+            commitDeletesInChunks(nonSuperAdminDocs.map { it.reference })
+
+            // 7. Delete all audit_logs LAST and do not write a new audit log entry
+            onProgress("Menghapus seluruh riwayat audit log...")
+            currentPath = "audit_logs"
+            val auditSnap = db.collection("audit_logs").get().await()
+            commitDeletesInChunks(auditSnap.documents.map { it.reference })
+            val deletedAuditLogsCount = auditSnap.size()
+
+            Result.success(
+                DatabaseCleanupResult(
+                    deletedUsersCount = nonSuperAdminDocs.size,
+                    deletedUsernamesCount = usernameRefs.size,
+                    deletedAgendasCount = deletedAgendasCount,
+                    deletedAttendancesCount = deletedAttendancesCount,
+                    deletedPollsCount = deletedPollsCount,
+                    deletedVotesCount = deletedVotesCount,
+                    deletedTransactionsCount = deletedTransactionsCount,
+                    deletedAnnouncementsCount = deletedAnnouncementsCount,
+                    deletedNotificationsCount = deletedNotificationsCount,
+                    deletedResetRequestsCount = deletedResetRequestsCount,
+                    deletedAuditLogsCount = deletedAuditLogsCount,
+                    preservedSuperAdminsCount = superAdminDocs.size.coerceAtLeast(1)
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, currentPath)
             Result.failure(e)
         }
     }

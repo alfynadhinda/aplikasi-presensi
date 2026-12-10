@@ -27,6 +27,8 @@ val LightDockBorder = Color(0xFFDCE3E8)
 // Semantic Status Colors
 val IncomeEmeraldDark = Color(0xFF6EE7B7)
 val IncomeEmeraldLight = Color(0xFF0F766E)
+val FinanceRtSkyDark = Color(0xFF38BDF8)
+val FinanceRtSkyLight = Color(0xFF0369A1)
 val ExpenseCoralDark = Color(0xFFF87171)
 val ExpenseCoralLight = Color(0xFFB91C1C)
 val WarningAmberDark = Color(0xFFFBBF24)

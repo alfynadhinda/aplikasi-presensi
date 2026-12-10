@@ -11,15 +11,18 @@ enum class UserRole(val labelId: String, val badgeDesc: String) {
     KETUA("Ketua", "Pimpinan organisasi, agenda, QR & polling"),
     SEKRETARIS("Sekretaris", "Admin agenda, QR presensi, koreksi hadir & polling"),
     BENDAHARA("Bendahara", "Admin keuangan & transaksi kas"),
+    BENDAHARA_RT("Bendahara RT", "Catat pemasukan & pengeluaran kas RT"),
     ANGGOTA("Anggota", "Presensi QR, pantau kas & polling");
 
     val canManageUsers: Boolean get() = this == SUPER_ADMIN
+    val canRecordFinance: Boolean get() = this == SUPER_ADMIN || this == BENDAHARA || this == BENDAHARA_RT
     val canManageFinance: Boolean get() = this == SUPER_ADMIN || this == BENDAHARA
     val canManageAgendasAndQr: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
     val canEditManualAttendance: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
     val canManagePolls: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
     val canViewAuditLogs: Boolean get() = this == SUPER_ADMIN
-    val canCreateAnnouncements: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS || this == BENDAHARA
+    val canCreateAnnouncements: Boolean get() =
+        this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS || this == BENDAHARA || this == BENDAHARA_RT
     val canDeletePolls: Boolean get() = this == SUPER_ADMIN
     val canDeletePollVotes: Boolean get() = this == SUPER_ADMIN
     val canDeleteAgendas: Boolean get() = this == SUPER_ADMIN

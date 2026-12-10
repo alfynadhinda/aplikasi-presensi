@@ -302,7 +302,8 @@ class AuthRepository(
         fullName: String,
         role: UserRole,
         temporaryPassword: String,
-        actor: UserProfile
+        actor: UserProfile,
+        writeAuditLog: Boolean = true
     ): Result<Unit> {
         return try {
             val adminUid = auth.currentUser?.uid
@@ -372,18 +373,20 @@ class AuthRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
-            val logRef = db.collection("audit_logs").document()
-            batch.set(
-                logRef,
-                mapOf(
-                    "actorUid" to adminUid,
-                    "actorName" to actor.fullName,
-                    "actorRole" to actor.role,
-                    "action" to "CREATE_USER",
-                    "targetSummary" to "Buat akun @$username ($cleanName) sebagai ${role.labelId}",
-                    "createdAt" to FieldValue.serverTimestamp()
+            if (writeAuditLog) {
+                val logRef = db.collection("audit_logs").document()
+                batch.set(
+                    logRef,
+                    mapOf(
+                        "actorUid" to adminUid,
+                        "actorName" to actor.fullName,
+                        "actorRole" to actor.role,
+                        "action" to "CREATE_USER",
+                        "targetSummary" to "Buat akun @$username ($cleanName) sebagai ${role.labelId}".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
+            }
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -391,6 +394,36 @@ class AuthRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "users")
             Result.failure(IllegalStateException(translateAuthError(e), e))
+        }
+    }
+
+    suspend fun recordBulkImportAuditLog(
+        createdCount: Int,
+        skippedCount: Int,
+        actor: UserProfile
+    ): Result<Unit> {
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Super Admin harus login."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang berhak mencatat log impor CSV."
+            }
+            db.collection("audit_logs").document().set(
+                mapOf(
+                    "actorUid" to adminUid,
+                    "actorName" to actor.fullName,
+                    "actorRole" to actor.role,
+                    "action" to "IMPORT_USERS_CSV",
+                    "targetSummary" to "Impor CSV massal: $createdCount akun dibuat, $skippedCount baris dilewati".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "audit_logs")
+            Result.failure(e)
         }
     }
 

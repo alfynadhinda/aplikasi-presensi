@@ -325,6 +325,10 @@ private fun AuthenticatedPortal(
     val scanResultMessage by mainViewModel.scanResultMessage.collectAsStateWithLifecycle()
     val shareUriEvent by mainViewModel.shareUriEvent.collectAsStateWithLifecycle()
     val pendingSafExport by mainViewModel.pendingSafExport.collectAsStateWithLifecycle()
+    val csvImportProgress by mainViewModel.csvImportProgress.collectAsStateWithLifecycle()
+    val csvImportReport by mainViewModel.csvImportReport.collectAsStateWithLifecycle()
+    val databaseCleanupProgress by mainViewModel.databaseCleanupProgress.collectAsStateWithLifecycle()
+    val databaseCleanupResult by mainViewModel.databaseCleanupResult.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showScanScreen by rememberSaveable { mutableStateOf(false) }
@@ -671,6 +675,40 @@ private fun AuthenticatedPortal(
                         onShareAttendanceExport = { format, agenda ->
                             mainViewModel.shareAttendanceReport(format, agenda)
                         },
+                        csvImportProgress = csvImportProgress,
+                        csvImportReport = csvImportReport,
+                        onSaveMembersExport = { format, usersList, filterLabel ->
+                            mainViewModel.requestSaveMembersReport(format, usersList, filterLabel)
+                        },
+                        onShareMembersExport = { format, usersList, filterLabel ->
+                            mainViewModel.shareMembersReport(format, usersList, filterLabel)
+                        },
+                        onSaveMemberCsvTemplate = {
+                            mainViewModel.requestSaveMemberCsvTemplate()
+                        },
+                        onShareMemberCsvTemplate = {
+                            mainViewModel.shareMemberCsvTemplate()
+                        },
+                        onImportMembersFromCsv = { validRows, preSkipped, fallbackPassword, done ->
+                            mainViewModel.importMembersFromCsv(
+                                validRows = validRows,
+                                preSkippedRows = preSkipped,
+                                fallbackPassword = fallbackPassword,
+                                actor = profile,
+                                onDone = done
+                            )
+                        },
+                        onDismissCsvImportReport = {
+                            mainViewModel.clearCsvImportReport()
+                        },
+                        databaseCleanupProgress = databaseCleanupProgress,
+                        databaseCleanupResult = databaseCleanupResult,
+                        onResetOrganizationDatabase = { done ->
+                            mainViewModel.resetOrganizationDatabase(profile, done)
+                        },
+                        onDismissDatabaseCleanupResult = {
+                            mainViewModel.clearDatabaseCleanupResult()
+                        },
                         focusedAgendaId = focusedAgendaId,
                         onClearFocusedAgenda = { focusedAgendaId = null },
                         onOpenScanQr = {
@@ -685,7 +723,7 @@ private fun AuthenticatedPortal(
                     selectedTab = selectedTab,
                     isAdminPortal = profile.parsedRole.canManageUsers ||
                         profile.parsedRole.canManageAgendasAndQr ||
-                        profile.parsedRole.canManageFinance,
+                        profile.parsedRole.canRecordFinance,
                     isSuperAdmin = !profile.parsedRole.canScanQrForSelf,
                     onSelectTab = { tab -> selectedTab = tab },
                     onScanClick = {

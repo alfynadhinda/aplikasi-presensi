@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -83,7 +85,23 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.example.util.CsvImportParseResult
+import com.example.util.CsvSkippedRow
+import com.example.util.CsvValidMemberRow
+import com.example.util.MemberCsvParser
+import com.example.viewmodel.CsvImportProgress
+import com.example.viewmodel.CsvImportReport
 import com.example.data.AgendaAttendanceRepository
+import com.example.data.DatabaseCleanupResult
 import com.example.model.Agenda
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
@@ -94,14 +112,17 @@ import com.example.model.RosterAttendanceItem
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.ui.components.BamperDatePickerDialog
 import com.example.ui.components.BamperTextFieldShape
+import com.example.ui.components.BamperTimePickerDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
+import com.example.util.LocalDateSelection
+import com.example.util.ScheduleDateTimeHelper
 import com.example.util.formatDateTime
 import com.example.util.generateQrBitmap
-import java.util.Calendar
 
 @Composable
 fun AgendaScreen(
@@ -163,10 +184,29 @@ fun AgendaScreen(
     onShareAuditLogsPdf: (logs: List<AuditLog>, filterLabel: String) -> Unit,
     onSaveAttendanceExport: (ExportFormat, Agenda) -> Unit,
     onShareAttendanceExport: (ExportFormat, Agenda) -> Unit,
+    csvImportProgress: CsvImportProgress? = null,
+    csvImportReport: CsvImportReport? = null,
+    onSaveMembersExport: (ExportFormat, List<UserProfile>, String) -> Unit = { _, _, _ -> },
+    onShareMembersExport: (ExportFormat, List<UserProfile>, String) -> Unit = { _, _, _ -> },
+    onSaveMemberCsvTemplate: () -> Unit = {},
+    onShareMemberCsvTemplate: () -> Unit = {},
+    onImportMembersFromCsv: (
+        validRows: List<CsvValidMemberRow>,
+        preSkipped: List<CsvSkippedRow>,
+        fallbackPassword: String,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _ -> },
+    onDismissCsvImportReport: () -> Unit = {},
+    databaseCleanupProgress: String? = null,
+    databaseCleanupResult: DatabaseCleanupResult? = null,
+    onResetOrganizationDatabase: (onSuccess: () -> Unit) -> Unit = {},
+    onDismissDatabaseCleanupResult: () -> Unit = {},
     focusedAgendaId: String? = null,
     onClearFocusedAgenda: () -> Unit = {},
     onOpenScanQr: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val role = profile.parsedRole
     val showManageUsersTab = role.canManageUsers
     val showAuditLogTab = role.canViewAuditLogs
@@ -190,9 +230,50 @@ fun AgendaScreen(
     var exportAuditLogsRequest by remember { mutableStateOf<Pair<List<AuditLog>, String>?>(null) }
     var deletingAuditLog by remember { mutableStateOf<AuditLog?>(null) }
     var clearingAuditLogs by remember { mutableStateOf<List<AuditLog>?>(null) }
+    var exportMembersRequest by remember { mutableStateOf<Pair<List<UserProfile>, String>?>(null) }
+    var showMemberTemplateSheet by remember { mutableStateOf(false) }
+    var csvParsePreview by remember { mutableStateOf<Pair<String, CsvImportParseResult>?>(null) }
+    var csvReadError by remember { mutableStateOf<String?>(null) }
+    var showResetDatabaseDialog by remember { mutableStateOf(false) }
     var userSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedRoleFilter by rememberSaveable { mutableStateOf<UserRole?>(null) }
     var selectedAuditCategory by rememberSaveable { mutableStateOf(AuditCategoryFilter.ALL) }
+
+    val existingUsers = (allUsersState as? UiState.Success)?.data ?: emptyList()
+    val csvPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    val displayName = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    } ?: "daftar_anggota.csv"
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes()
+                    } ?: throw IllegalStateException("Gagal membaca isi file CSV.")
+                    if (bytes.size > 2 * 1024 * 1024) {
+                        throw IllegalArgumentException("Ukuran file CSV maksimal 2 MB.")
+                    }
+                    val text = bytes.toString(Charsets.UTF_8)
+                    val existingSet = existingUsers.map { it.username }.toSet()
+                    displayName to MemberCsvParser.parse(text, existingSet)
+                }
+            }
+            loaded.onSuccess { (fileName, parsed) ->
+                if (!parsed.headerError.isNullOrBlank()) {
+                    csvReadError = parsed.headerError
+                } else if (parsed.validRows.isEmpty() && parsed.skippedRows.isEmpty()) {
+                    csvReadError = "File CSV tidak memiliki baris data anggota."
+                } else {
+                    csvParsePreview = fileName to parsed
+                }
+            }.onFailure { err ->
+                csvReadError = err.message ?: "Gagal membaca file CSV."
+            }
+        }
+    }
 
     val agendas = (agendasState as? UiState.Success)?.data ?: emptyList()
     val detailAgenda = agendas.firstOrNull { it.id == detailAgendaId }
@@ -362,11 +443,27 @@ fun AgendaScreen(
                         selectedRoleFilter = selectedRoleFilter,
                         onRoleFilterChange = { selectedRoleFilter = it },
                         onOpenCreateUser = { showCreateUserDialog = true },
+                        onOpenExportMembers = { usersList, label ->
+                            exportMembersRequest = usersList to label
+                        },
+                        onOpenDownloadCsvTemplate = { showMemberTemplateSheet = true },
+                        onOpenImportCsv = {
+                            csvPickerLauncher.launch(
+                                arrayOf(
+                                    "text/csv",
+                                    "text/comma-separated-values",
+                                    "application/csv",
+                                    "text/plain",
+                                    "*/*"
+                                )
+                            )
+                        },
                         onEditUser = { editingUser = it },
                         onResetPassword = { resettingPasswordUser = it },
                         onDeleteUser = { deletingUser = it },
                         onResolveResetRequest = onResolvePasswordResetRequest,
                         onDeleteResetRequest = onDeletePasswordResetRequest,
+                        onRequestDatabaseReset = { showResetDatabaseDialog = true },
                         isBusy = isBusy
                     )
                 }
@@ -588,6 +685,88 @@ fun AgendaScreen(
                     clearingAuditLogs = null
                 }
             }
+        )
+    }
+
+    exportMembersRequest?.let { (usersToExport, filterLabel) ->
+        ExportReportSheet(
+            title = "Unduh Daftar Anggota",
+            subtitle = "Filter: $filterLabel (${usersToExport.size} akun)",
+            showPdfOptions = true,
+            showCsvOptions = true,
+            onDismiss = { exportMembersRequest = null },
+            onSave = { format -> onSaveMembersExport(format, usersToExport, filterLabel) },
+            onShare = { format -> onShareMembersExport(format, usersToExport, filterLabel) }
+        )
+    }
+
+    if (showMemberTemplateSheet) {
+        ExportReportSheet(
+            title = "Template CSV Impor Anggota",
+            subtitle = "Kolom wajib: username, nama_lengkap, role (opsional), password_sementara (opsional). Role valid: ANGGOTA, BENDAHARA_RT, BENDAHARA, SEKRETARIS, KETUA.",
+            showPdfOptions = false,
+            showCsvOptions = true,
+            onDismiss = { showMemberTemplateSheet = false },
+            onSave = { onSaveMemberCsvTemplate() },
+            onShare = { onShareMemberCsvTemplate() }
+        )
+    }
+
+    csvParsePreview?.let { (fileName, parseResult) ->
+        CsvImportPreviewDialog(
+            fileName = fileName,
+            parseResult = parseResult,
+            importProgress = csvImportProgress,
+            isBusy = isBusy,
+            onDismiss = { csvParsePreview = null },
+            onStartImport = { fallbackPassword ->
+                onImportMembersFromCsv(
+                    parseResult.validRows,
+                    parseResult.skippedRows,
+                    fallbackPassword
+                ) {
+                    csvParsePreview = null
+                }
+            }
+        )
+    }
+
+    csvImportReport?.let { report ->
+        CsvImportResultDialog(
+            report = report,
+            onDismiss = onDismissCsvImportReport
+        )
+    }
+
+    csvReadError?.let { errMsg ->
+        AlertDialog(
+            onDismissRequest = { csvReadError = null },
+            title = { Text("File CSV Tidak Valid") },
+            text = { Text(errMsg, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                Button(onClick = { csvReadError = null }) { Text("Tutup") }
+            }
+        )
+    }
+
+    if (showResetDatabaseDialog) {
+        ResetDatabaseConfirmationDialog(
+            superAdminUsername = profile.username,
+            cleanupProgress = databaseCleanupProgress,
+            isBusy = isBusy,
+            onDismiss = { if (!isBusy) showResetDatabaseDialog = false },
+            onConfirmReset = {
+                onResetOrganizationDatabase {
+                    showResetDatabaseDialog = false
+                }
+            }
+        )
+    }
+
+    databaseCleanupResult?.let { cleanupResult ->
+        DatabaseCleanupResultDialog(
+            result = cleanupResult,
+            onDismiss = onDismissDatabaseCleanupResult
         )
     }
 }
@@ -1017,13 +1196,30 @@ private fun CreateAgendaDialog(
     var title by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var locationName by rememberSaveable { mutableStateOf("Sekretariat BAMPER '08") }
-    var dayOffset by rememberSaveable { mutableIntStateOf(0) }
+
+    val initialDate = remember { ScheduleDateTimeHelper.addDaysToToday(0) }
+    var selectedYear by rememberSaveable { mutableIntStateOf(initialDate.year) }
+    var selectedMonth by rememberSaveable { mutableIntStateOf(initialDate.month0Based) }
+    var selectedDay by rememberSaveable { mutableIntStateOf(initialDate.dayOfMonth) }
     var selectedHour by rememberSaveable { mutableIntStateOf(19) }
+    var selectedMinute by rememberSaveable { mutableIntStateOf(0) }
     var qrActive by rememberSaveable { mutableStateOf(true) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    val currentDate = LocalDateSelection(selectedYear, selectedMonth, selectedDay)
+    val dayOffset = ScheduleDateTimeHelper.dayOffsetFromToday(currentDate)
     val dayChoices = listOf(0 to "Hari Ini", 1 to "Besok", 2 to "Lusa", 7 to "+7 Hari")
-    val hourChoices = listOf(9, 15, 19, 20)
+    val quickTimes = listOf(
+        9 to 0,
+        15 to 0,
+        19 to 0,
+        19 to 30,
+        20 to 0
+    )
+    val isCustomDate = dayOffset !in dayChoices.map { it.first }
+    val isCustomTime = (selectedHour to selectedMinute) !in quickTimes
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1062,7 +1258,8 @@ private fun CreateAgendaDialog(
                     colors = bamperOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Pilih Hari", style = MaterialTheme.typography.labelLarge)
+
+                Text("Tanggal Kegiatan", style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1070,24 +1267,133 @@ private fun CreateAgendaDialog(
                     dayChoices.forEach { (offset, label) ->
                         FilterChip(
                             selected = dayOffset == offset,
-                            onClick = { dayOffset = offset },
-                            label = { Text(label) }
+                            onClick = {
+                                val nextDate = ScheduleDateTimeHelper.addDaysToToday(offset)
+                                selectedYear = nextDate.year
+                                selectedMonth = nextDate.month0Based
+                                selectedDay = nextDate.dayOfMonth
+                            },
+                            label = { Text(label) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
                         )
                     }
+                    FilterChip(
+                        selected = isCustomDate,
+                        onClick = { showDatePicker = true },
+                        label = { Text("Kalender") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("agenda_custom_date_chip")
+                    )
                 }
-                Text("Jam Mulai", style = MaterialTheme.typography.labelLarge)
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("agenda_pick_date_button")
+                ) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = ScheduleDateTimeHelper.formatDateWithDay(currentDate),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Ubah",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Jam Mulai", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "${ScheduleDateTimeHelper.formatClockTime(selectedHour, selectedMinute)} WIB",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    hourChoices.forEach { hr ->
+                    quickTimes.forEach { (hr, min) ->
                         FilterChip(
-                            selected = selectedHour == hr,
-                            onClick = { selectedHour = hr },
-                            label = { Text("${hr.toString().padStart(2, '0')}:00") }
+                            selected = selectedHour == hr && selectedMinute == min,
+                            onClick = {
+                                selectedHour = hr
+                                selectedMinute = min
+                            },
+                            label = { Text(ScheduleDateTimeHelper.formatClockTime(hr, min)) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        )
+                    }
+                    FilterChip(
+                        selected = isCustomTime,
+                        onClick = { showTimePicker = true },
+                        label = { Text("Jam Bebas") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("agenda_custom_time_chip")
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showTimePicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("agenda_pick_time_button")
+                ) {
+                    Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Atur Jam & Menit (${ScheduleDateTimeHelper.formatClockTime(selectedHour, selectedMinute)})",
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Atur",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Jadwal Terpilih",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = ScheduleDateTimeHelper.formatAgendaSchedulePreview(
+                                date = currentDate,
+                                hour = selectedHour,
+                                minute = selectedMinute
+                            ),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                     }
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1108,14 +1414,12 @@ private fun CreateAgendaDialog(
                         title.trim().length < 3 -> localError = "Judul agenda minimal 3 karakter."
                         locationName.trim().length < 2 -> localError = "Lokasi wajib diisi."
                         else -> {
-                            val cal = Calendar.getInstance().apply {
-                                add(Calendar.DAY_OF_YEAR, dayOffset)
-                                set(Calendar.HOUR_OF_DAY, selectedHour)
-                                set(Calendar.MINUTE, 0)
-                                set(Calendar.SECOND, 0)
-                                set(Calendar.MILLISECOND, 0)
-                            }
-                            onCreate(title.trim(), description.trim(), locationName.trim(), cal.timeInMillis, qrActive)
+                            val eventMillis = ScheduleDateTimeHelper.combineLocalDateAndTime(
+                                date = currentDate,
+                                hour = selectedHour,
+                                minute = selectedMinute
+                            )
+                            onCreate(title.trim(), description.trim(), locationName.trim(), eventMillis, qrActive)
                         }
                     }
                 },
@@ -1129,6 +1433,32 @@ private fun CreateAgendaDialog(
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
         }
     )
+
+    if (showDatePicker) {
+        BamperDatePickerDialog(
+            initialDate = currentDate,
+            onDismiss = { showDatePicker = false },
+            onConfirm = { picked ->
+                selectedYear = picked.year
+                selectedMonth = picked.month0Based
+                selectedDay = picked.dayOfMonth
+                showDatePicker = false
+            }
+        )
+    }
+
+    if (showTimePicker) {
+        BamperTimePickerDialog(
+            initialHour = selectedHour,
+            initialMinute = selectedMinute,
+            onDismiss = { showTimePicker = false },
+            onConfirm = { hr, min ->
+                selectedHour = hr
+                selectedMinute = min
+                showTimePicker = false
+            }
+        )
+    }
 }
 
 @Composable

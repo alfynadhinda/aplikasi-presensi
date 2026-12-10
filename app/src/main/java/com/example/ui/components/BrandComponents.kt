@@ -103,6 +103,7 @@ fun RoleBadgeChip(
         UserRole.KETUA -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
         UserRole.SEKRETARIS -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         UserRole.BENDAHARA -> bamperColors.income.copy(alpha = if (bamperColors.isDark) 0.18f else 0.12f) to bamperColors.income
+        UserRole.BENDAHARA_RT -> bamperColors.financeRt.copy(alpha = if (bamperColors.isDark) 0.18f else 0.12f) to bamperColors.financeRt
         UserRole.ANGGOTA -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
@@ -264,6 +265,7 @@ fun FinanceWaveChart(
 fun ExportReportSheet(
     title: String,
     subtitle: String,
+    showPdfOptions: Boolean = true,
     showCsvOptions: Boolean = true,
     onDismiss: () -> Unit,
     onSave: (ExportFormat) -> Unit,
@@ -288,39 +290,41 @@ fun ExportReportSheet(
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            Text(
-                text = "Format Dokumen PDF (Berkop Resmi BAMPER '08)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = { onSave(ExportFormat.PDF); onDismiss() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
+            if (showPdfOptions) {
+                Text(
+                    text = "Format Dokumen PDF (Berkop Resmi BAMPER '08)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Simpan PDF")
-                }
-                OutlinedButton(
-                    onClick = { onShare(ExportFormat.PDF); onDismiss() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Bagikan PDF")
+                    OutlinedButton(
+                        onClick = { onSave(ExportFormat.PDF); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Simpan PDF")
+                    }
+                    OutlinedButton(
+                        onClick = { onShare(ExportFormat.PDF); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bagikan PDF")
+                    }
                 }
             }
 
             if (showCsvOptions) {
-                Spacer(Modifier.height(4.dp))
+                if (showPdfOptions) Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Format Spreadsheet CSV (Excel / Google Sheets)",
                     style = MaterialTheme.typography.labelLarge,

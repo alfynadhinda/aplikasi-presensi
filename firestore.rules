@@ -52,12 +52,16 @@ service cloud.firestore {
       return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS'];
     }
 
+    function isFinanceRecorder() {
+      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'BENDAHARA', 'BENDAHARA_RT'];
+    }
+
     function isFinanceManager() {
       return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'BENDAHARA'];
     }
 
     function isAnnouncementManager() {
-      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA'];
+      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT'];
     }
 
     function isBootstrapped() {
@@ -66,7 +70,7 @@ service cloud.firestore {
 
     // --- Schema Validation Helpers ---
     function isValidRole(role) {
-      return role in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA', 'ANGGOTA'];
+      return role in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT', 'ANGGOTA'];
     }
 
     function isValidUsernameStr(u) {
@@ -367,7 +371,7 @@ service cloud.firestore {
     match /finance_summary/{docId} {
       allow get: if docId == 'overview' && isActiveUser();
       allow list: if false;
-      allow create, update: if docId == 'overview' && isFinanceManager() &&
+      allow create, update: if docId == 'overview' && isFinanceRecorder() &&
                                isValidFinanceSummary(incoming()) &&
                                incoming().updatedByUid == request.auth.uid;
       allow delete: if false;
@@ -376,7 +380,7 @@ service cloud.firestore {
     match /transactions/{transactionId} {
       allow get: if isValidId(transactionId) && isActiveUser();
       allow list: if isActiveUser();
-      allow create: if isValidId(transactionId) && isFinanceManager() &&
+      allow create: if isValidId(transactionId) && isFinanceRecorder() &&
                        isValidTransaction(incoming()) &&
                        incoming().recordedByUid == request.auth.uid;
       allow update: if isValidId(transactionId) && isFinanceManager() &&
@@ -463,7 +467,7 @@ service cloud.firestore {
       allow get: if isValidId(notificationId) && isActiveUser();
       allow list: if isActiveUser();
       allow create: if isValidId(notificationId) && isActiveUser() &&
-                       (isAgendaManager() || isFinanceManager() || isAnnouncementManager()) &&
+                       (isAgendaManager() || isFinanceRecorder() || isAnnouncementManager()) &&
                        isValidNotification(incoming()) &&
                        incoming().createdByUid == request.auth.uid;
       allow update, delete: if isValidId(notificationId) && isSuperAdmin();
@@ -474,7 +478,7 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isSuperAdmin();
       allow list: if isSuperAdmin();
       allow create: if isValidId(logId) && isActiveUser() &&
-                       (isSuperAdmin() || isAgendaManager() || isFinanceManager() || isAnnouncementManager()) &&
+                       (isSuperAdmin() || isAgendaManager() || isFinanceRecorder() || isAnnouncementManager()) &&
                        isValidAuditLog(incoming()) &&
                        incoming().actorUid == request.auth.uid;
       allow update: if false;

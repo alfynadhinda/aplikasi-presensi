@@ -5,6 +5,8 @@ import com.example.model.FinanceTransaction
 import com.example.model.NotificationCategory
 import com.example.model.TransactionType
 import com.example.model.UserProfile
+import com.example.util.ScheduleDateTimeHelper
+import com.example.util.formatShortDate
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -118,8 +120,14 @@ class FinanceRepository(
         return try {
             val uid = auth.currentUser?.uid
                 ?: return Result.failure(IllegalStateException("Pengguna harus login terlebih dahulu."))
-            require(actor.parsedRole.canManageFinance) {
-                "Hanya Bendahara atau Super Admin yang dapat mengelola transaksi kas."
+            if (existingTransaction == null) {
+                require(actor.parsedRole.canRecordFinance) {
+                    "Hanya Bendahara, Bendahara RT, atau Super Admin yang dapat mencatat transaksi kas."
+                }
+            } else {
+                require(actor.parsedRole.canManageFinance) {
+                    "Hanya Bendahara atau Super Admin yang dapat mengedit transaksi kas."
+                }
             }
             val cleanTitle = title.trim()
             val cleanCategory = category.trim()
@@ -128,9 +136,13 @@ class FinanceRepository(
             require(cleanCategory.length in 2..50) { "Kategori harus 2–50 karakter." }
             require(cleanNotes.length <= 500) { "Catatan maksimal 500 karakter." }
             require(amount in 1L..10_000_000_000L) { "Nominal transaksi tidak valid." }
+            require(ScheduleDateTimeHelper.isOnOrBeforeToday(transactionDateMillis)) {
+                "Tanggal transaksi kas hanya boleh hari ini atau tanggal sebelumnya."
+            }
 
             val dateObj = Date(transactionDateMillis)
             val monthKey = SimpleDateFormat("yyyy-MM", Locale.US).format(dateObj)
+            val dateLabel = formatShortDate(transactionDateMillis)
             val txTimestamp = Timestamp(dateObj)
 
             val summaryRef = db.collection("finance_summary").document("overview")
@@ -222,7 +234,7 @@ class FinanceRepository(
                         "actorName" to actor.fullName,
                         "actorRole" to actor.role,
                         "action" to if (existingTransaction == null) "CREATE_TRANSACTION" else "UPDATE_TRANSACTION",
-                        "targetSummary" to "${type.labelId}: $cleanTitle (Rp$amount)",
+                        "targetSummary" to "${type.labelId}: $cleanTitle (Rp$amount) • $dateLabel".take(240),
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -233,7 +245,7 @@ class FinanceRepository(
                         notifRef,
                         mapOf(
                             "title" to "Laporan Kas: ${type.labelId} Baru",
-                            "body" to "$cleanTitle • Rp${String.format(Locale("id", "ID"), "%,d", amount)} ($cleanCategory) dicatat oleh ${actor.fullName}.",
+                            "body" to "$cleanTitle • Rp${String.format(Locale("id", "ID"), "%,d", amount)} ($cleanCategory, $dateLabel) dicatat oleh ${actor.fullName}.".take(500),
                             "category" to NotificationCategory.FINANCE.name,
                             "referenceId" to txRef.id,
                             "createdByUid" to uid,

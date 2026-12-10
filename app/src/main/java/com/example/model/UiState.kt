@@ -33,7 +33,9 @@ enum class ExportFormat(val extension: String, val mimeType: String, val labelId
 enum class ExportTarget {
     FINANCE,
     ATTENDANCE,
-    AUDIT_LOGS
+    AUDIT_LOGS,
+    MEMBERS,
+    MEMBER_CSV_TEMPLATE
 }
 
 data class NotificationDeepLink(

@@ -76,6 +76,7 @@ private val LightColorScheme = lightColorScheme(
 @Immutable
 data class BamperSemanticColors(
     val income: Color,
+    val financeRt: Color,
     val expense: Color,
     val warning: Color,
     val sandAccent: Color,
@@ -94,6 +95,7 @@ data class BamperSemanticColors(
 val LocalBamperColors = staticCompositionLocalOf {
     BamperSemanticColors(
         income = IncomeEmeraldDark,
+        financeRt = FinanceRtSkyDark,
         expense = ExpenseCoralDark,
         warning = WarningAmberDark,
         sandAccent = WarmSandGold,
@@ -132,6 +134,7 @@ fun Bamper08Theme(
     val semantic = if (isDark) {
         BamperSemanticColors(
             income = IncomeEmeraldDark,
+            financeRt = FinanceRtSkyDark,
             expense = ExpenseCoralDark,
             warning = WarningAmberDark,
             sandAccent = WarmSandGold,
@@ -149,6 +152,7 @@ fun Bamper08Theme(
     } else {
         BamperSemanticColors(
             income = IncomeEmeraldLight,
+            financeRt = FinanceRtSkyLight,
             expense = ExpenseCoralLight,
             warning = WarningAmberLight,
             sandAccent = RichWarmBronze,

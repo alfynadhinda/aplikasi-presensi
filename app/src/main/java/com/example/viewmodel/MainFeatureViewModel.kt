@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AgendaAttendanceRepository
 import com.example.data.AnnouncementRepository
 import com.example.data.AuthRepository
+import com.example.data.DatabaseCleanupResult
 import com.example.data.FinanceRepository
 import com.example.data.PollNotificationRepository
 import com.example.data.PreferencesRepository
@@ -33,6 +34,8 @@ import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.service.NotificationHelper
 import com.example.service.ReportExportService
+import com.example.util.CsvSkippedRow
+import com.example.util.CsvValidMemberRow
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,7 +63,19 @@ data class PendingExportRequest(
     val suggestedFileName: String,
     val filterLabel: String,
     val agenda: Agenda? = null,
-    val auditLogs: List<AuditLog> = emptyList()
+    val auditLogs: List<AuditLog> = emptyList(),
+    val users: List<UserProfile> = emptyList()
+)
+
+data class CsvImportProgress(
+    val processed: Int,
+    val total: Int,
+    val currentUsername: String
+)
+
+data class CsvImportReport(
+    val createdCount: Int,
+    val skippedRows: List<CsvSkippedRow>
 )
 
 class MainFeatureViewModel(
@@ -100,6 +115,18 @@ class MainFeatureViewModel(
 
     private val _pendingSafExport = MutableStateFlow<PendingExportRequest?>(null)
     val pendingSafExport: StateFlow<PendingExportRequest?> = _pendingSafExport.asStateFlow()
+
+    private val _csvImportProgress = MutableStateFlow<CsvImportProgress?>(null)
+    val csvImportProgress: StateFlow<CsvImportProgress?> = _csvImportProgress.asStateFlow()
+
+    private val _csvImportReport = MutableStateFlow<CsvImportReport?>(null)
+    val csvImportReport: StateFlow<CsvImportReport?> = _csvImportReport.asStateFlow()
+
+    private val _databaseCleanupProgress = MutableStateFlow<String?>(null)
+    val databaseCleanupProgress: StateFlow<String?> = _databaseCleanupProgress.asStateFlow()
+
+    private val _databaseCleanupResult = MutableStateFlow<DatabaseCleanupResult?>(null)
+    val databaseCleanupResult: StateFlow<DatabaseCleanupResult?> = _databaseCleanupResult.asStateFlow()
 
     val financeSummaryState: StateFlow<UiState<FinanceSummary>> = financeRepository.observeSummary()
         .map<FinanceSummary, UiState<FinanceSummary>> { UiState.Success(it) }
@@ -642,6 +669,73 @@ class MainFeatureViewModel(
         }
     }
 
+    fun importMembersFromCsv(
+        validRows: List<CsvValidMemberRow>,
+        preSkippedRows: List<CsvSkippedRow>,
+        fallbackPassword: String,
+        actor: UserProfile,
+        onDone: () -> Unit
+    ) {
+        if (_actionBusy.value) return
+        val cleanFallback = fallbackPassword.trim()
+        val needsFallback = validRows.any { it.passwordFromCsv.isNullOrBlank() }
+        if (needsFallback && cleanFallback.length < 6) {
+            _snackbarMessage.value = "Password default minimal 6 karakter karena ada baris CSV tanpa password."
+            return
+        }
+        if (validRows.isEmpty()) {
+            _csvImportReport.value = CsvImportReport(createdCount = 0, skippedRows = preSkippedRows)
+            onDone()
+            return
+        }
+
+        viewModelScope.launch {
+            _actionBusy.value = true
+            var createdCount = 0
+            val allSkipped = preSkippedRows.toMutableList()
+            validRows.forEachIndexed { index, row ->
+                _csvImportProgress.value = CsvImportProgress(
+                    processed = index + 1,
+                    total = validRows.size,
+                    currentUsername = row.username
+                )
+                val passwordToUse = row.passwordFromCsv?.takeIf { it.isNotBlank() } ?: cleanFallback
+                authRepository.createMemberAccount(
+                    rawUsername = row.username,
+                    fullName = row.fullName,
+                    role = row.role,
+                    temporaryPassword = passwordToUse,
+                    actor = actor,
+                    writeAuditLog = false
+                ).onSuccess {
+                    createdCount++
+                }.onFailure { err ->
+                    allSkipped.add(
+                        CsvSkippedRow(
+                            rowNumber = row.rowNumber,
+                            username = row.username,
+                            reason = err.message ?: "Gagal membuat akun di sistem."
+                        )
+                    )
+                }
+            }
+            if (createdCount > 0) {
+                authRepository.recordBulkImportAuditLog(createdCount, allSkipped.size, actor)
+            }
+            _csvImportProgress.value = null
+            _csvImportReport.value = CsvImportReport(
+                createdCount = createdCount,
+                skippedRows = allSkipped.sortedBy { it.rowNumber }
+            )
+            _actionBusy.value = false
+            onDone()
+        }
+    }
+
+    fun clearCsvImportReport() {
+        _csvImportReport.value = null
+    }
+
     fun updateUserRoleAndStatus(
         targetUser: UserProfile,
         newRole: UserRole,
@@ -777,6 +871,38 @@ class MainFeatureViewModel(
         }
     }
 
+    fun resetOrganizationDatabase(
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_actionBusy.value) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            _databaseCleanupProgress.value = "Mempersiapkan pembersihan database..."
+            superAdminRepository.resetOrganizationDatabaseKeepingSuperAdmin(
+                actor = actor,
+                onProgress = { stepMessage ->
+                    _databaseCleanupProgress.value = stepMessage
+                }
+            ).onSuccess { result ->
+                _selectedAgendaForRoster.value = null
+                _selectedPollForDetail.value = null
+                preferencesRepository.clearNotificationState(currentUserId)
+                _databaseCleanupResult.value = result
+                _snackbarMessage.value = "Database berhasil dibersihkan. Hanya akun Super Admin yang tersisa."
+                onSuccess()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Gagal membersihkan database."
+            }
+            _databaseCleanupProgress.value = null
+            _actionBusy.value = false
+        }
+    }
+
+    fun clearDatabaseCleanupResult() {
+        _databaseCleanupResult.value = null
+    }
+
     // --- PDF & CSV Report Export ---
     fun shareFinanceReport(format: ExportFormat, summary: FinanceSummary) {
         viewModelScope.launch {
@@ -869,6 +995,56 @@ class MainFeatureViewModel(
         )
     }
 
+    fun shareMembersReport(format: ExportFormat, users: List<UserProfile>, filterLabel: String) {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val uriRes = when (format) {
+                ExportFormat.PDF -> exportService.createShareableMembersPdf(users, filterLabel)
+                ExportFormat.CSV -> exportService.createShareableMembersCsv(users, filterLabel)
+            }
+            uriRes.onSuccess { uri ->
+                _shareUriEvent.value = uri to format.mimeType
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Gagal menyiapkan daftar anggota."
+            }
+            _actionBusy.value = false
+        }
+    }
+
+    fun requestSaveMembersReport(format: ExportFormat, users: List<UserProfile>, filterLabel: String) {
+        val safeFilter = filterLabel.replace(Regex("[^a-zA-Z0-9]+"), "_").take(20)
+        _pendingSafExport.value = PendingExportRequest(
+            target = ExportTarget.MEMBERS,
+            format = format,
+            suggestedFileName = "Daftar_Anggota_${safeFilter}.${format.extension}",
+            filterLabel = filterLabel,
+            users = users
+        )
+    }
+
+    fun shareMemberCsvTemplate() {
+        viewModelScope.launch {
+            _actionBusy.value = true
+            exportService.createShareableMemberTemplateCsv()
+                .onSuccess { uri ->
+                    _shareUriEvent.value = uri to ExportFormat.CSV.mimeType
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menyiapkan template CSV."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun requestSaveMemberCsvTemplate() {
+        _pendingSafExport.value = PendingExportRequest(
+            target = ExportTarget.MEMBER_CSV_TEMPLATE,
+            format = ExportFormat.CSV,
+            suggestedFileName = "Template_Impor_Anggota_BAMPER08.csv",
+            filterLabel = "Template CSV"
+        )
+    }
+
     fun completeSafExport(uri: Uri, summary: FinanceSummary) {
         val req = _pendingSafExport.value ?: return
         _pendingSafExport.value = null
@@ -907,6 +1083,19 @@ class MainFeatureViewModel(
                     val res = exportService.writeAuditLogsPdfToUri(uri, req.auditLogs, req.filterLabel)
                     res.onSuccess { _snackbarMessage.value = "Dokumen PDF Audit Log tersimpan." }
                         .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan PDF Audit Log." }
+                }
+                ExportTarget.MEMBERS -> {
+                    val res = when (req.format) {
+                        ExportFormat.PDF -> exportService.writeMembersPdfToUri(uri, req.users, req.filterLabel)
+                        ExportFormat.CSV -> exportService.writeMembersCsvToUri(uri, req.users, req.filterLabel)
+                    }
+                    res.onSuccess { _snackbarMessage.value = "Daftar anggota ${req.format.labelId} tersimpan." }
+                        .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan daftar anggota." }
+                }
+                ExportTarget.MEMBER_CSV_TEMPLATE -> {
+                    exportService.writeMemberTemplateCsvToUri(uri)
+                        .onSuccess { _snackbarMessage.value = "Template CSV impor anggota tersimpan." }
+                        .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan template CSV." }
                 }
             }
             _actionBusy.value = false

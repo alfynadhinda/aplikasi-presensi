@@ -54,7 +54,7 @@ class AnnouncementRepository(
             val uid = auth.currentUser?.uid
                 ?: return Result.failure(IllegalStateException("Harus login terlebih dahulu."))
             require(actor.parsedRole.canCreateAnnouncements) {
-                "Hanya Super Admin, Ketua, Sekretaris, atau Bendahara yang dapat membuat pengumuman."
+                "Hanya Super Admin, Ketua, Sekretaris, Bendahara, atau Bendahara RT yang dapat membuat pengumuman."
             }
             val cleanTitle = title.trim()
             val cleanBody = body.trim()

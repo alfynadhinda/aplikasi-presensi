@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -53,6 +54,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,18 +76,20 @@ import com.example.model.FinanceTransaction
 import com.example.model.TransactionType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.ui.components.BamperDatePickerDialog
 import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ExportReportSheet
 import com.example.ui.components.FinanceWaveChart
 import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
+import com.example.util.LocalDateSelection
+import com.example.util.RupiahInputFormatter
+import com.example.util.RupiahVisualTransformation
+import com.example.util.ScheduleDateTimeHelper
 import com.example.util.formatRupiah
 import com.example.util.formatShortDate
 import com.example.viewmodel.FinanceFilter
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 
 @Composable
 fun FinanceScreen(
@@ -114,6 +118,7 @@ fun FinanceScreen(
     onClearFocusedTransaction: () -> Unit = {}
 ) {
     val bamperColors = LocalBamperColors.current
+    val canRecord = profile.parsedRole.canRecordFinance
     val canEdit = profile.parsedRole.canManageFinance
 
     val summary = (summaryState as? UiState.Success)?.data ?: FinanceSummary()
@@ -134,13 +139,10 @@ fun FinanceScreen(
         }
     }
 
-    val monthChoices = remember {
-        val fmtKey = SimpleDateFormat("yyyy-MM", Locale.US)
-        val fmtLabel = SimpleDateFormat("MMM yyyy", Locale("id", "ID"))
-        (0..5).map { offset ->
-            val cal = Calendar.getInstance().apply { add(Calendar.MONTH, -offset) }
-            fmtKey.format(cal.time) to fmtLabel.format(cal.time)
-        }
+    val monthChoices = remember(transactions, filter.monthKey) {
+        ScheduleDateTimeHelper.monthChoicesWithTransactions(
+            existingMonthKeys = transactions.map { it.monthKey } + listOfNotNull(filter.monthKey)
+        )
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -154,7 +156,7 @@ fun FinanceScreen(
                 start = 16.dp,
                 end = 16.dp,
                 top = 12.dp,
-                bottom = navBarBottom + if (canEdit) 180.dp else 116.dp
+                bottom = navBarBottom + if (canRecord) 180.dp else 116.dp
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -173,7 +175,7 @@ fun FinanceScreen(
                             modifier = Modifier.semantics { heading() }
                         )
                         Text(
-                            text = if (canEdit) "Catat pemasukan & pengeluaran kas" else "Pantau saldo kas secara real-time",
+                            text = if (canRecord) "Catat pemasukan & pengeluaran kas" else "Pantau saldo kas secara real-time",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -358,7 +360,7 @@ fun FinanceScreen(
                             EmptyStateCard(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 title = "Belum Ada Transaksi Kas",
-                                subtitle = "Transaksi yang dicatat oleh Bendahara atau Super Admin akan langsung tampil transparan di sini."
+                                subtitle = "Transaksi yang dicatat oleh Bendahara, Bendahara RT, atau Super Admin akan langsung tampil transparan di sini."
                             )
                         }
                     } else {
@@ -389,7 +391,7 @@ fun FinanceScreen(
             }
         }
 
-        if (canEdit) {
+        if (canRecord) {
             FloatingActionButton(
                 onClick = { showCreateDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -600,22 +602,36 @@ private fun TransactionEditorDialog(
         dateMillis: Long
     ) -> Unit
 ) {
-    var selectedType by rememberSaveable {
+    var selectedType by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.parsedType ?: TransactionType.INCOME)
     }
-    var amountText by rememberSaveable {
+    var amountText by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.amount?.toString() ?: "")
     }
-    var category by rememberSaveable {
+    var category by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.category ?: "Iuran Anggota")
     }
-    var title by rememberSaveable {
+    var title by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.title ?: "")
     }
-    var notes by rememberSaveable {
+    var notes by rememberSaveable(existing?.id) {
         mutableStateOf(existing?.notes ?: "")
     }
+    val baseTimeMillis = remember(existing?.id) {
+        existing?.transactionDate?.toDate()?.time ?: System.currentTimeMillis()
+    }
+    val initialDate = remember(existing?.id) {
+        ScheduleDateTimeHelper.localDateFromMillis(baseTimeMillis)
+    }
+    var selectedYear by rememberSaveable(existing?.id) { mutableIntStateOf(initialDate.year) }
+    var selectedMonth by rememberSaveable(existing?.id) { mutableIntStateOf(initialDate.month0Based) }
+    var selectedDay by rememberSaveable(existing?.id) { mutableIntStateOf(initialDate.dayOfMonth) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+
+    val currentDate = LocalDateSelection(selectedYear, selectedMonth, selectedDay)
+    val dayOffset = ScheduleDateTimeHelper.dayOffsetFromToday(currentDate)
+    val isCustomPastDate = dayOffset != 0 && dayOffset != -1
 
     val quickCategories = if (selectedType == TransactionType.INCOME) {
         listOf("Iuran Anggota", "Donasi", "Usaha Dana", "Sponsor")
@@ -629,7 +645,10 @@ private fun TransactionEditorDialog(
             Text(if (existing == null) "Catat Transaksi Kas" else "Edit Transaksi Kas")
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -659,10 +678,23 @@ private fun TransactionEditorDialog(
                         .fillMaxWidth()
                         .testTag("tx_title_input")
                 )
+                val rupiahTransformation = remember { RupiahVisualTransformation() }
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it.filter { ch -> ch.isDigit() }; localError = null },
-                    label = { Text("Nominal (Rp)") },
+                    onValueChange = { raw ->
+                        amountText = RupiahInputFormatter.sanitizeDigits(raw)
+                        localError = null
+                    },
+                    label = { Text("Nominal") },
+                    placeholder = { Text("50.000") },
+                    prefix = {
+                        Text(
+                            text = "Rp ",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    },
+                    visualTransformation = rupiahTransformation,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     shape = BamperTextFieldShape,
@@ -671,6 +703,88 @@ private fun TransactionEditorDialog(
                         .fillMaxWidth()
                         .testTag("tx_amount_input")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Tanggal Transaksi", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = "Maks. hari ini",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = dayOffset == 0,
+                        onClick = {
+                            val today = ScheduleDateTimeHelper.addDaysToToday(0)
+                            selectedYear = today.year
+                            selectedMonth = today.month0Based
+                            selectedDay = today.dayOfMonth
+                            localError = null
+                        },
+                        label = { Text("Hari Ini") },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tx_date_today_chip")
+                    )
+                    FilterChip(
+                        selected = dayOffset == -1,
+                        onClick = {
+                            val yesterday = ScheduleDateTimeHelper.addDaysToToday(-1)
+                            selectedYear = yesterday.year
+                            selectedMonth = yesterday.month0Based
+                            selectedDay = yesterday.dayOfMonth
+                            localError = null
+                        },
+                        label = { Text("Kemarin") },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tx_date_yesterday_chip")
+                    )
+                    FilterChip(
+                        selected = isCustomPastDate,
+                        onClick = { showDatePicker = true },
+                        label = { Text("Kalender") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tx_custom_date_chip")
+                    )
+                }
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("tx_pick_date_button")
+                ) {
+                    Icon(Icons.Filled.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = ScheduleDateTimeHelper.formatDateWithDay(currentDate),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Ubah",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = "Pilih tanggal saat pemasukan atau pengeluaran terjadi (misalnya sebelum rapat) agar alur kas tercatat kronologis.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -716,12 +830,17 @@ private fun TransactionEditorDialog(
             Button(
                 onClick = {
                     val amount = amountText.toLongOrNull() ?: 0L
+                    val millis = ScheduleDateTimeHelper.mergeTransactionDateKeepingTime(
+                        selectedDate = currentDate,
+                        baseTimeMillis = baseTimeMillis
+                    )
                     when {
                         title.trim().length < 3 -> localError = "Judul minimal 3 karakter."
                         amount <= 0L -> localError = "Nominal harus lebih dari Rp 0."
                         category.isBlank() -> localError = "Kategori wajib diisi."
+                        !ScheduleDateTimeHelper.isOnOrBeforeToday(millis) ->
+                            localError = "Tanggal transaksi tidak boleh melebihi hari ini."
                         else -> {
-                            val millis = existing?.transactionDate?.toDate()?.time ?: System.currentTimeMillis()
                             onSave(selectedType, amount, category.trim(), title.trim(), notes.trim(), millis)
                         }
                     }
@@ -736,6 +855,21 @@ private fun TransactionEditorDialog(
             TextButton(onClick = onDismiss, enabled = !isBusy) { Text("Batal") }
         }
     )
+
+    if (showDatePicker) {
+        BamperDatePickerDialog(
+            initialDate = currentDate,
+            maxDateUtcMillis = ScheduleDateTimeHelper.endOfTodayUtcPickerMillis(),
+            onDismiss = { showDatePicker = false },
+            onConfirm = { picked ->
+                selectedYear = picked.year
+                selectedMonth = picked.month0Based
+                selectedDay = picked.dayOfMonth
+                localError = null
+                showDatePicker = false
+            }
+        )
+    }
 }
 
 @Composable

@@ -15,7 +15,7 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
    - Fitur **Lupa Password?** di layar login yang mengirim permintaan resmi ke `SUPER_ADMIN`.
    - **Reset Password Sementara di Aplikasi**: `SUPER_ADMIN` dapat mengatur ulang kata sandi sementara akun anggota langsung dari aplikasi (wajib diganti saat login berikutnya), tanpa perlu membuka Firebase Console.
    - **Ubah Username Khusus Super Admin**: Hanya `SUPER_ADMIN` yang dapat mengubah `username` akun anggota maupun `username`-nya sendiri secara atomik (`users` + pemetaan `usernames` tanpa memutus kata sandi); seluruh peran lain melihat `username` dalam keadaan terkunci.
-   - **Manajemen Anggota Massal (`SUPER_ADMIN`)**: Mendukung **Unduh Daftar Anggota** (PDF berkop resmi & CSV), **Unduh Template CSV**, serta **Impor Akun Massal via CSV** dengan pratinjau validasi, kata sandi default cadangan, dan ringkasan baris dilewati/duplikat (mendukung peran `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, dan `ANGGOTA`).
+   - **Manajemen Anggota Massal (`SUPER_ADMIN`) & Direktori Anggota (`KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`)**: `SUPER_ADMIN` mengelola pembuatan/perubahan akun, **Template CSV**, **Impor Akun Massal via CSV**, serta **Unduh Daftar Anggota** (**PDF berkop resmi** & **Excel `.xlsx`**). Peran `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, dan `BENDAHARA` memiliki akses baca-saja melalui sub-tab **Daftar Anggota** di menu **Kelola** serta kartu akses cepat di **Beranda** untuk mencari, menyaring, dan mengunduh daftar anggota ke **PDF** atau **Excel (`.xlsx`)** dengan akun `SUPER_ADMIN` otomatis dikecualikan.
    - **Pembersihan Database / Reset Produksi (`SUPER_ADMIN`)**: Tersedia kartu **Zona Berbahaya • Reset Database** di sub-tab **Kelola Akun** dengan konfirmasi ketik **`BERSIHKAN`** untuk mengosongkan seluruh data uji coba langsung dari server Firestore (seluruh akun lain termasuk Super Admin lama non-aktif, seluruh pemetaan `usernames` yatim, agenda, presensi, transaksi kas & saldo ke `Rp 0`, polling, pengumuman, notifikasi, permintaan reset sandi, dan Audit Log) serta memverifikasi hanya **1 akun Super Admin yang sedang login** yang tersisa, lengkap dengan panduan pembersihan sisa akun di **Firebase Console → Authentication**.
    - **Profil Mandiri & Cek Update Aplikasi**: Setiap pengguna dapat mengubah **nama tampilan** dan memeriksa pembaruan aplikasi (**Cek Update Aplikasi** → unduh APK terbaru via tautan Google Drive yang dipublikasikan `SUPER_ADMIN`) melalui Pengaturan Profil maupun banner pembaruan otomatis di Beranda.
 
@@ -41,9 +41,9 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
    - Semua peran dapat memberikan suara, menulis komentar, serta **mengubah pilihan dan komentar** selama polling berstatus **Terbuka**.
    - Transparansi daftar pemilih lengkap dengan peran dan komentar; `SUPER_ADMIN` dapat menghapus polling maupun menghapus suara/komentar pemilih secara individual.
 
-6. **Audit Log & Ekspor Laporan Resmi (PDF & CSV)**
+6. **Audit Log & Ekspor Laporan Resmi (PDF, Excel `.xlsx` & CSV)**
    - **Audit Log Khusus Super Admin**: Dilengkapi filter kategori (`Semua`, `Akun & Reset`, `Keuangan`, `Agenda & QR`, `Polling & Info`), ekspor **PDF berkop resmi** mengikuti filter aktif, serta hapus log per item atau **Bersihkan Semua**.
-   - Ekspor laporan **Transparansi Kas**, **Rekap Presensi Rapat**, dan **Daftar Anggota** (`SUPER_ADMIN`) dalam format **PDF (berkop resmi BAMPER '08)** maupun **CSV** (*Simpan ke perangkat* atau *Bagikan*).
+   - Ekspor **Daftar Anggota** (`SUPER_ADMIN`, `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`) dalam format **PDF (berkop resmi BAMPER '08)** dan **File Excel asli (`.xlsx`)** tanpa menyertakan akun `SUPER_ADMIN`, serta ekspor laporan **Transparansi Kas** dan **Rekap Presensi Rapat** dalam format **PDF** maupun **CSV** (*Simpan ke perangkat* atau *Bagikan*).
 
 7. **Antarmuka Modern, Tema Adaptif & Aksesibilitas**
    - Pilihan tema **Otomatis**, **Mode Gelap**, dan **Mode Terang** tersimpan di **DataStore Preferences**.
@@ -60,7 +60,8 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
 | Cek Update Aplikasi & Unduh APK (Google Drive) | Ya | Ya | Ya | Ya | Ya | Ya | Ya |
 | Ubah Username Akun (Anggota & Sendiri) | Ya | - | - | - | - | - | - |
 | Atur Versi Terbaru & Link Google Drive Update | Ya | - | - | - | - | - | - |
-| Kelola Akun, Peran, Reset Password & Impor/Unduh CSV | Ya | - | - | - | - | - | - |
+| Kelola Akun, Peran, Reset Password & Impor/Template CSV | Ya | - | - | - | - | - | - |
+| Lihat & Unduh Daftar Anggota (PDF / Excel `.xlsx`, tanpa Super Admin) | Ya | Ya | Ya | Ya | Ya | - | - |
 | Bersihkan Database Menyeluruh (Sisakan Super Admin) | Ya | - | - | - | - | - | - |
 | Lihat, Ekspor PDF & Hapus Audit Log Sistem | Ya | - | - | - | - | - | - |
 | Buat & Kelola Pengumuman | Ya | Ya | Ya | Ya | Ya | Ya | - |
@@ -101,12 +102,12 @@ Aplikasi menerapkan arsitektur **MVVM (Model-View-ViewModel)** + **Repository Pa
 │       │   ├── MainActivity.kt              # Entry point, sesi auth, navigasi tab & deep link notifikasi
 │       │   ├── data/                        # Repository Firestore & DataStore
 │       │   ├── model/                       # Model domain, enum peran & UI state
-│       │   ├── service/                     # Ekspor PDF/CSV & sinkronisasi notifikasi
+│       │   ├── service/                     # Ekspor PDF/Excel (.xlsx)/CSV & sinkronisasi notifikasi
 │       │   ├── ui/
 │       │   │   ├── components/              # CapsuleDockBar, grafik kas, komponen brand & field
-│       │   │   ├── screens/                 # Auth, Home, Agenda, SuperAdmin (+Reset DB), AppUpdate, CSV Import, ScanQR, Finance, Poll
+│       │   │   ├── screens/                 # Auth, Home, Agenda (+Daftar Anggota), SuperAdmin (+Reset DB), AppUpdate, CSV Import, ScanQR, Finance, Poll
 │       │   │   └── theme/                   # ColorScheme, Typography, Shapes
-│       │   ├── util/                        # Helper jadwal, format Rupiah, pembanding versi update, parser CSV & validasi
+│       │   ├── util/                        # Helper jadwal, format Rupiah, pembanding versi update, writer XLSX, parser CSV & validasi
 │       │   └── viewmodel/                   # AuthViewModel & MainFeatureViewModel
 │       └── res/                             # String, tema, ikon adaptif & drawable
 ├── docs/

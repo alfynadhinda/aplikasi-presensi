@@ -27,7 +27,12 @@ enum class MainTab(val labelId: String, val testTag: String) {
 
 enum class ExportFormat(val extension: String, val mimeType: String, val labelId: String) {
     PDF("pdf", "application/pdf", "Dokumen PDF"),
-    CSV("csv", "text/csv", "Spreadsheet CSV")
+    CSV("csv", "text/csv", "Spreadsheet CSV"),
+    XLSX(
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Excel (.xlsx)"
+    )
 }
 
 enum class ExportTarget {

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.LockReset
@@ -208,6 +209,8 @@ fun AgendaScreen(
     onOpenManageAppUpdate: () -> Unit = {},
     focusedAgendaId: String? = null,
     onClearFocusedAgenda: () -> Unit = {},
+    requestedSubTab: Int? = null,
+    onClearRequestedSubTab: () -> Unit = {},
     onOpenScanQr: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -215,11 +218,13 @@ fun AgendaScreen(
     val role = profile.parsedRole
     val showManageUsersTab = role.canManageUsers
     val showAuditLogTab = role.canViewAuditLogs
-    val showAdminChips = showManageUsersTab || showAuditLogTab
-    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Agenda, 1 = Kelola Akun, 2 = Audit Log
+    val showMembersDirectoryTab = role.canViewMembersDirectory && !role.canManageUsers
+    val showAdminChips = showManageUsersTab || showAuditLogTab || showMembersDirectoryTab
+    var subTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Agenda, 1 = Kelola Akun, 2 = Audit Log, 3 = Daftar Anggota
     val effectiveSubTab = when {
         subTab == 1 && showManageUsersTab -> 1
         subTab == 2 && showAuditLogTab -> 2
+        subTab == 3 && showMembersDirectoryTab -> 3
         else -> 0
     }
 
@@ -295,6 +300,17 @@ fun AgendaScreen(
         }
     }
 
+    LaunchedEffect(requestedSubTab, showManageUsersTab, showMembersDirectoryTab, showAuditLogTab) {
+        val target = requestedSubTab ?: return@LaunchedEffect
+        when (target) {
+            1 -> if (showManageUsersTab) subTab = 1
+            2 -> if (showAuditLogTab) subTab = 2
+            3 -> if (showMembersDirectoryTab) subTab = 3 else if (showManageUsersTab) subTab = 1
+            else -> subTab = 0
+        }
+        onClearRequestedSubTab()
+    }
+
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val showCreateAgendaFab = effectiveSubTab == 0 && role.canManageAgendasAndQr
 
@@ -318,6 +334,7 @@ fun AgendaScreen(
                             text = when (effectiveSubTab) {
                                 1 -> "Kelola Akun"
                                 2 -> "Audit Log"
+                                3 -> "Daftar Anggota"
                                 else -> "Agenda & Presensi"
                             },
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
@@ -329,6 +346,7 @@ fun AgendaScreen(
                             text = when (effectiveSubTab) {
                                 1 -> "Atur akun anggota & reset password"
                                 2 -> "Riwayat aktivitas organisasi"
+                                3 -> "Lihat & unduh daftar anggota (PDF / Excel)"
                                 else -> "Jadwal rapat & rekap kehadiran"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -355,6 +373,19 @@ fun AgendaScreen(
                                     .minimumInteractiveComponentSize()
                                     .testTag("subtab_agenda")
                             )
+                            if (showMembersDirectoryTab) {
+                                FilterChip(
+                                    selected = effectiveSubTab == 3,
+                                    onClick = { subTab = 3 },
+                                    label = { Text("Daftar Anggota") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("subtab_members_directory")
+                                )
+                            }
                             if (showManageUsersTab) {
                                 FilterChip(
                                     selected = effectiveSubTab == 1,
@@ -485,6 +516,20 @@ fun AgendaScreen(
                         },
                         onDeleteLog = { deletingAuditLog = it },
                         onRequestClearAllLogs = { allLogs -> clearingAuditLogs = allLogs }
+                    )
+                }
+                3 -> {
+                    memberDirectorySection(
+                        currentProfile = profile,
+                        allUsersState = allUsersState,
+                        searchQuery = userSearchQuery,
+                        onSearchQueryChange = { userSearchQuery = it },
+                        selectedRoleFilter = selectedRoleFilter,
+                        onRoleFilterChange = { selectedRoleFilter = it },
+                        onOpenExportMembers = { usersList, label ->
+                            exportMembersRequest = usersList to label
+                        },
+                        isBusy = isBusy
                     )
                 }
             }
@@ -696,14 +741,16 @@ fun AgendaScreen(
     }
 
     exportMembersRequest?.let { (usersToExport, filterLabel) ->
+        val sanitizedUsers = usersToExport.filter { it.parsedRole != UserRole.SUPER_ADMIN }
         ExportReportSheet(
             title = "Unduh Daftar Anggota",
-            subtitle = "Filter: $filterLabel (${usersToExport.size} akun)",
+            subtitle = "Filter: $filterLabel (${sanitizedUsers.size} anggota, tanpa Super Admin)",
             showPdfOptions = true,
-            showCsvOptions = true,
+            showCsvOptions = false,
+            showXlsxOptions = true,
             onDismiss = { exportMembersRequest = null },
-            onSave = { format -> onSaveMembersExport(format, usersToExport, filterLabel) },
-            onShare = { format -> onShareMembersExport(format, usersToExport, filterLabel) }
+            onSave = { format -> onSaveMembersExport(format, sanitizedUsers, filterLabel) },
+            onShare = { format -> onShareMembersExport(format, sanitizedUsers, filterLabel) }
         )
     }
 

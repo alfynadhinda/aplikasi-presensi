@@ -1535,6 +1535,46 @@ test("App Update Config (/system_meta/app_update): Super Admin writes Drive link
   await assertSucceeds(superDb.collection("system_meta").doc("app_update").delete());
 });
 
+test("Member Directory RBAC: Ketua, Wakil Ketua, Sekretaris, Bendahara can list users; Bendahara RT & Anggota denied; writes restricted to Super Admin", async () => {
+  await seedRoles();
+
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const wakilDb = testEnv.authenticatedContext(WAKIL_UID).firestore();
+  const sekreDb = testEnv.authenticatedContext(SEKRE_UID).firestore();
+  const bendaDb = testEnv.authenticatedContext(BENDA_UID).firestore();
+  const bendaRtDb = testEnv.authenticatedContext(BENDA_RT_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  // Ketua, Wakil Ketua, Sekretaris, Bendahara can list & get /users directory
+  await assertSucceeds(ketuaDb.collection("users").get());
+  await assertSucceeds(wakilDb.collection("users").get());
+  await assertSucceeds(sekreDb.collection("users").get());
+  await assertSucceeds(bendaDb.collection("users").get());
+  await assertSucceeds(bendaDb.collection("users").doc(ANGGOTA_UID).get());
+
+  // Bendahara remains read-only on /users and blocked from reset requests / audit logs
+  await assertFails(
+    bendaDb.collection("users").doc(ANGGOTA_UID).update({
+      role: "BENDAHARA",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(bendaDb.collection("users").doc(ANGGOTA_UID).delete());
+  await assertFails(bendaDb.collection("password_reset_requests").get());
+  await assertFails(bendaDb.collection("audit_logs").get());
+
+  // Bendahara RT & Anggota cannot list /users or get another user's profile
+  await assertFails(bendaRtDb.collection("users").get());
+  await assertFails(bendaRtDb.collection("users").doc(ANGGOTA_UID).get());
+  await assertFails(anggotaDb.collection("users").get());
+  await assertFails(anggotaDb.collection("users").doc(KETUA_UID).get());
+
+  // Both can still read their own profile
+  await assertSucceeds(bendaRtDb.collection("users").doc(BENDA_RT_UID).get());
+  await assertSucceeds(anggotaDb.collection("users").doc(ANGGOTA_UID).get());
+});
+
+
 
 
 

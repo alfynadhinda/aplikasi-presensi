@@ -22,6 +22,8 @@ enum class UserRole(val labelId: String, val badgeDesc: String) {
     val canEditManualAttendance: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS
     val canManagePolls: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS
     val canViewAuditLogs: Boolean get() = this == SUPER_ADMIN
+    val canViewMembersDirectory: Boolean get() =
+        this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS || this == BENDAHARA
     val canCreateAnnouncements: Boolean get() =
         this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS || this == BENDAHARA || this == BENDAHARA_RT
     val canDeletePolls: Boolean get() = this == SUPER_ADMIN

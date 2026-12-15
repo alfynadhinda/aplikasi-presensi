@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -268,6 +269,7 @@ fun ExportReportSheet(
     subtitle: String,
     showPdfOptions: Boolean = true,
     showCsvOptions: Boolean = true,
+    showXlsxOptions: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ExportFormat) -> Unit,
     onShare: (ExportFormat) -> Unit
@@ -306,6 +308,7 @@ fun ExportReportSheet(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
+                            .testTag("export_save_pdf_button")
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -316,6 +319,7 @@ fun ExportReportSheet(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
+                            .testTag("export_share_pdf_button")
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -324,8 +328,44 @@ fun ExportReportSheet(
                 }
             }
 
-            if (showCsvOptions) {
+            if (showXlsxOptions) {
                 if (showPdfOptions) Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Format File Excel Asli (.xlsx)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onSave(ExportFormat.XLSX); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("export_save_xlsx_button")
+                    ) {
+                        Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Simpan Excel")
+                    }
+                    OutlinedButton(
+                        onClick = { onShare(ExportFormat.XLSX); onDismiss() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("export_share_xlsx_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Bagikan Excel")
+                    }
+                }
+            }
+
+            if (showCsvOptions) {
+                if (showPdfOptions || showXlsxOptions) Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Format Spreadsheet CSV (Excel / Google Sheets)",
                     style = MaterialTheme.typography.labelLarge,

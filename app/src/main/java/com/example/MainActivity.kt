@@ -345,6 +345,7 @@ private fun AuthenticatedPortal(
     var showManageAppUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeepLink by remember { mutableStateOf<NotificationDeepLink?>(null) }
     var focusedAgendaId by rememberSaveable { mutableStateOf<String?>(null) }
+    var requestedAgendaSubTab by rememberSaveable { mutableStateOf<Int?>(null) }
     var focusedAnnouncementId by rememberSaveable { mutableStateOf<String?>(null) }
     var focusedTransactionId by rememberSaveable { mutableStateOf<String?>(null) }
     var fallbackNotificationDetail by remember { mutableStateOf<NotificationDeepLink?>(null) }
@@ -472,12 +473,22 @@ private fun AuthenticatedPortal(
             mainViewModel.clearPendingSafExport()
         }
     }
+    val createXlsxLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ExportFormat.XLSX.mimeType)
+    ) { uri ->
+        if (uri != null) {
+            mainViewModel.completeSafExport(uri, currentSummary)
+        } else {
+            mainViewModel.clearPendingSafExport()
+        }
+    }
 
     LaunchedEffect(pendingSafExport) {
         val req = pendingSafExport ?: return@LaunchedEffect
         when (req.format) {
             ExportFormat.PDF -> createPdfLauncher.launch(req.suggestedFileName)
             ExportFormat.CSV -> createCsvLauncher.launch(req.suggestedFileName)
+            ExportFormat.XLSX -> createXlsxLauncher.launch(req.suggestedFileName)
         }
     }
 
@@ -561,6 +572,10 @@ private fun AuthenticatedPortal(
                         onOpenScanQr = {
                             if (profile.parsedRole.canScanQrForSelf) showScanScreen = true
                             else selectedTab = MainTab.AGENDA
+                        },
+                        onOpenMembersDirectory = {
+                            requestedAgendaSubTab = if (profile.parsedRole.canManageUsers) 1 else 3
+                            selectedTab = MainTab.AGENDA
                         },
                         onOpenChangePassword = {
                             onClearAuthMessages()
@@ -771,6 +786,8 @@ private fun AuthenticatedPortal(
                         },
                         focusedAgendaId = focusedAgendaId,
                         onClearFocusedAgenda = { focusedAgendaId = null },
+                        requestedSubTab = requestedAgendaSubTab,
+                        onClearRequestedSubTab = { requestedAgendaSubTab = null },
                         onOpenScanQr = {
                             if (profile.parsedRole.canScanQrForSelf) showScanScreen = true
                         }
@@ -783,7 +800,8 @@ private fun AuthenticatedPortal(
                     selectedTab = selectedTab,
                     isAdminPortal = profile.parsedRole.canManageUsers ||
                         profile.parsedRole.canManageAgendasAndQr ||
-                        profile.parsedRole.canRecordFinance,
+                        profile.parsedRole.canRecordFinance ||
+                        profile.parsedRole.canViewMembersDirectory,
                     isSuperAdmin = !profile.parsedRole.canScanQrForSelf,
                     onSelectTab = { tab -> selectedTab = tab },
                     onScanClick = {

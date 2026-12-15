@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HowToVote
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
@@ -125,6 +126,7 @@ fun HomeScreen(
     isCheckingAppUpdate: Boolean = false,
     onNavigateTab: (MainTab) -> Unit,
     onOpenScanQr: () -> Unit,
+    onOpenMembersDirectory: () -> Unit = {},
     onOpenChangePassword: () -> Unit,
     onUpdateOwnProfile: (newName: String, newUsername: String?, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onCheckAppUpdate: () -> Unit = {},
@@ -400,6 +402,59 @@ fun HomeScreen(
                                 subtitle = "Akun & Audit",
                                 onClick = { onNavigateTab(MainTab.AGENDA) },
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else if (profile.parsedRole.canViewMembersDirectory) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickActionCard(
+                                icon = Icons.Filled.QrCodeScanner,
+                                title = "Scan QR",
+                                subtitle = "Presensi rapat",
+                                onClick = onOpenScanQr,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (profile.parsedRole.canRecordFinance) {
+                                QuickActionCard(
+                                    icon = Icons.Filled.AccountBalanceWallet,
+                                    title = "Kelola Kas",
+                                    subtitle = "Catat mutasi",
+                                    onClick = { onNavigateTab(MainTab.FINANCE) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                QuickActionCard(
+                                    icon = Icons.Filled.QrCode2,
+                                    title = "QR & Hadir",
+                                    subtitle = "Kelola rapat",
+                                    onClick = { onNavigateTab(MainTab.AGENDA) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            QuickActionCard(
+                                icon = Icons.Filled.Campaign,
+                                title = "Pengumuman",
+                                subtitle = "Kirim info",
+                                onClick = { showCreateAnnouncementDialog = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                            QuickActionCard(
+                                icon = Icons.Filled.Group,
+                                title = "Daftar Anggota",
+                                subtitle = "Lihat & unduh",
+                                onClick = onOpenMembersDirectory,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_action_members_directory")
                             )
                         }
                     }

@@ -267,6 +267,7 @@ fun LazyListScope.superAdminAccountsSection(
             }
         }
         Spacer(Modifier.height(8.dp))
+        val exportableUsers = filteredUsers.filter { it.parsedRole != UserRole.SUPER_ADMIN }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -274,15 +275,15 @@ fun LazyListScope.superAdminAccountsSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
-                onClick = { onOpenExportMembers(filteredUsers, exportFilterLabel) },
-                enabled = !isBusy && filteredUsers.isNotEmpty(),
+                onClick = { onOpenExportMembers(exportableUsers, exportFilterLabel) },
+                enabled = !isBusy && exportableUsers.isNotEmpty(),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("download_members_button")
             ) {
                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Unduh Daftar (${filteredUsers.size})")
+                Text("Unduh Daftar (${exportableUsers.size})")
             }
             OutlinedButton(
                 onClick = onOpenDownloadCsvTemplate,
@@ -394,6 +395,150 @@ fun LazyListScope.superAdminAccountsSection(
             isBusy = isBusy,
             onClickReset = onRequestDatabaseReset
         )
+    }
+}
+
+fun LazyListScope.memberDirectorySection(
+    currentProfile: UserProfile,
+    allUsersState: UiState<List<UserProfile>>,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    selectedRoleFilter: UserRole?,
+    onRoleFilterChange: (UserRole?) -> Unit,
+    onOpenExportMembers: (List<UserProfile>, String) -> Unit,
+    isBusy: Boolean
+) {
+    val allUsers = (allUsersState as? UiState.Success)?.data ?: emptyList()
+    val nonSuperUsers = allUsers.filter { it.parsedRole != UserRole.SUPER_ADMIN }
+    val activeRoleFilter = selectedRoleFilter?.takeIf { it != UserRole.SUPER_ADMIN }
+    val filteredUsers = nonSuperUsers.filter { user ->
+        val matchesRole = activeRoleFilter == null || user.parsedRole == activeRoleFilter
+        val matchesQuery = searchQuery.isBlank() ||
+            user.fullName.contains(searchQuery, ignoreCase = true) ||
+            user.username.contains(searchQuery, ignoreCase = true)
+        matchesRole && matchesQuery
+    }
+    val exportFilterLabel = buildString {
+        append(activeRoleFilter?.labelId ?: "Semua Jabatan")
+        if (searchQuery.isNotBlank()) append(" • \"${searchQuery.trim()}\"")
+    }
+
+    item(key = "directory_summary_card") {
+        MemberDirectorySummaryCard(
+            totalMembers = nonSuperUsers.size,
+            activeMembers = nonSuperUsers.count { it.active },
+            inactiveMembers = nonSuperUsers.count { !it.active }
+        )
+    }
+
+    item(key = "directory_header_and_export") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.Group,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Daftar Anggota (${nonSuperUsers.size})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                Text(
+                    text = "Akun Super Admin dikecualikan secara otomatis dari daftar & unduhan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Button(
+                onClick = { onOpenExportMembers(filteredUsers, exportFilterLabel) },
+                enabled = !isBusy && filteredUsers.isNotEmpty(),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("unduh_members_directory_button")
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Unduh (${filteredUsers.size})")
+            }
+        }
+    }
+
+    item(key = "directory_search_and_filter") {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                label = { Text("Cari nama atau username...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = BamperTextFieldShape,
+                colors = bamperOutlinedTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("member_directory_search_input")
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = activeRoleFilter == null,
+                    onClick = { onRoleFilterChange(null) },
+                    label = { Text("Semua (${nonSuperUsers.size})") }
+                )
+                UserRole.entries.filter { it != UserRole.SUPER_ADMIN }.forEach { roleItem ->
+                    val count = nonSuperUsers.count { it.parsedRole == roleItem }
+                    FilterChip(
+                        selected = activeRoleFilter == roleItem,
+                        onClick = {
+                            onRoleFilterChange(if (activeRoleFilter == roleItem) null else roleItem)
+                        },
+                        label = { Text("${roleItem.labelId} ($count)") }
+                    )
+                }
+            }
+        }
+    }
+
+    when (allUsersState) {
+        UiState.Loading -> item(key = "directory_loading") { CircularProgressIndicator() }
+        is UiState.Error -> {
+            item(key = "directory_error") {
+                EmptyStateCard(
+                    icon = Icons.Filled.Group,
+                    title = "Gagal Memuat Daftar Anggota",
+                    subtitle = allUsersState.message
+                )
+            }
+        }
+        is UiState.Success -> {
+            if (filteredUsers.isEmpty()) {
+                item(key = "directory_empty") {
+                    EmptyStateCard(
+                        icon = Icons.Filled.Group,
+                        title = "Tidak Ada Anggota Cocok",
+                        subtitle = "Ubah kata kunci pencarian atau filter jabatan di atas."
+                    )
+                }
+            } else {
+                items(filteredUsers, key = { "dir_${it.id}" }) { user ->
+                    MemberDirectoryCard(
+                        user = user,
+                        isSelf = user.id == currentProfile.id
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -881,6 +1026,109 @@ private fun UserAdminCard(
                         contentDescription = "Hapus akun ${user.fullName}",
                         tint = MaterialTheme.colorScheme.error
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberDirectorySummaryCard(
+    totalMembers: Int,
+    activeMembers: Int,
+    inactiveMembers: Int
+) {
+    val bamperColors = LocalBamperColors.current
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = bamperColors.cardShadowElevation,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Ringkasan Daftar Anggota",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SummaryMetricTile(
+                    label = "Total Anggota",
+                    value = totalMembers.toString(),
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryMetricTile(
+                    label = "Aktif",
+                    value = activeMembers.toString(),
+                    accent = bamperColors.income,
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryMetricTile(
+                    label = "Nonaktif",
+                    value = inactiveMembers.toString(),
+                    accent = if (inactiveMembers > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberDirectoryCard(
+    user: UserProfile,
+    isSelf: Boolean
+) {
+    val bamperColors = LocalBamperColors.current
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = bamperColors.cardShadowElevation,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("member_directory_card_${user.username}")
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (isSelf) "${user.fullName} (Anda)" else user.fullName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "@${user.username}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RoleBadgeChip(role = user.parsedRole)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (user.active) {
+                            bamperColors.income.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                        }
+                    ) {
+                        Text(
+                            text = if (user.active) "Aktif" else "Nonaktif",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (user.active) bamperColors.income else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
         }

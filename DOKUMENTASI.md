@@ -88,7 +88,8 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 | Buat Akun Baru, Ubah Role & Aktif/Nonaktif Akun | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Ubah Username Akun Anggota & Sendiri | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Atur Versi Terbaru & Tautan Update Google Drive | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Unduh Daftar Anggota (PDF/CSV), Template CSV & Impor CSV | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Lihat & Unduh Daftar Anggota (PDF / Excel `.xlsx`, tanpa Super Admin) | ✅ | ✅ *(Baca & Unduh)* | ✅ *(Baca & Unduh)* | ✅ *(Baca & Unduh)* | ✅ *(Baca & Unduh)* | ❌ | ❌ |
+| Template CSV & Impor Massal Akun CSV | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Reset Password Sementara Akun Langsung di Aplikasi | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Proses Permintaan *Lupa Password?* Masuk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Hapus Akun Anggota | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -144,7 +145,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 3. **Kelola Akun (Tab Kelola → Chip `Kelola Akun`):**
    - **Lihat Ringkasan & Cari Akun:** Pantau total akun, akun aktif, status wajib ganti password, serta gunakan kolom pencarian dan filter peran.
    - **Tambah Akun Baru:** Ketuk **Tambah Akun**, isi Nama Lengkap, Username, Password Sementara (minimal 6 karakter), lalu pilih Peran (`KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, atau `ANGGOTA`). Akun baru otomatis berstatus wajib ganti password saat login pertama.
-   - **Unduh Daftar Anggota (PDF Berkop & CSV):** Ketuk tombol **Unduh Daftar** untuk menyimpan atau membagikan daftar anggota sesuai pencarian dan filter jabatan yang aktif dalam format **PDF (berkop resmi BAMPER '08)** atau **CSV**.
+   - **Unduh Daftar Anggota (PDF Berkop & Excel `.xlsx`):** Ketuk tombol **Unduh Daftar** untuk menyimpan atau membagikan daftar anggota sesuai pencarian dan filter jabatan yang aktif dalam format **PDF (berkop resmi BAMPER '08)** atau **File Excel (`.xlsx`)**; akun `SUPER_ADMIN` dikecualikan otomatis dari file ekspor.
    - **Unduh Template CSV:** Ketuk tombol **Template CSV** untuk menyimpan atau membagikan berkas contoh berkolom `username,nama_lengkap,role,password_sementara` (`Template_Impor_Anggota_BAMPER08.csv`). Nilai `role` yang valid: `ANGGOTA`, `BENDAHARA_RT`, `BENDAHARA`, `SEKRETARIS`, `WAKIL_KETUA`, `KETUA` (kosong otomatis dianggap `ANGGOTA`; `SUPER_ADMIN` ditolak pada impor massal).
    - **Impor Akun Massal via CSV:** Ketuk **Impor CSV**, pilih berkas `.csv` dari perangkat (mendukung pemisah `,` maupun `;`), lalu periksa **Pratinjau Impor CSV** yang memisahkan baris siap diimpor dan baris yang dilewati beserta alasannya (seperti username duplikat atau format tidak valid). Isi **Password Default Cadangan (min. 6 karakter)** untuk baris CSV yang mengosongkan kolom `password_sementara`, lalu ketuk **Impor Akun**. Setelah selesai, aplikasi menampilkan **Ringkasan Impor CSV** berisi jumlah akun berhasil dibuat dan daftar baris yang dilewati.
    - **Ubah Username, Peran, Status Aktif & Hapus Akun:** Ketuk ikon edit pada kartu akun (termasuk kartu akun Super Admin sendiri) untuk **mengubah `username`** secara atomik (otomatis memindahkan pemetaan login tanpa merusak kata sandi atau riwayat presensi/voting), mengubah nama tampilan, jabatan, mengaktifkan/menonaktifkan akun, mewajibkan ganti password, atau menghapus akun anggota.
@@ -173,7 +174,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
      - Setelah reset selesai, dialog hasil menampilkan **Email Auth** dan **UID** milik Super Admin aktif beserta tombol **Salin Email / Salin UID**. Jika ingin daftar di **Firebase Console → Authentication → Users** ikut kosong, hapus seluruh akun lama di sana **kecuali** Email/UID Super Admin tersebut.
      - **Pendaftaran Ulang Username Lama:** Apabila di kemudian hari *username* anggota yang sebelumnya dibersihkan ingin didaftarkan kembali (meskipun akun Auth lamanya belum dihapus dari Firebase Console), `SUPER_ADMIN` tetap dapat membuat ulang atau mengimpor akun lewat CSV seperti biasa—sistem otomatis menyiapkan kredensial baru tanpa bentrok.
 
-> **Catatan Khusus Super Admin:** Akun `SUPER_ADMIN` dikecualikan dari daftar peserta rapat, ekspor rekap kehadiran anggota, dan fitur Scan QR mandiri agar statistik kehadiran murni mencerminkan pengurus dan anggota.
+> **Catatan Khusus Super Admin:** Akun `SUPER_ADMIN` dikecualikan dari daftar peserta rapat, ekspor rekap kehadiran anggota, daftar anggota pengurus, ekspor daftar anggota (PDF & Excel `.xlsx`), serta fitur Scan QR mandiri agar statistik dan daftar anggota murni mencerminkan pengurus dan anggota.
 
 ---
 
@@ -188,7 +189,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 #### Kemampuan & Langkah Penggunaan Utama
 1. **Beranda Eksekutif & Akses Cepat Ketua:**
    - Memantau ringkasan kas (saldo, grafik tren, pemasukan & pengeluaran), agenda aktif, serta polling terbaru langsung dari **Beranda**.
-   - Tersedia 3 akses cepat utama: **Scan QR** (presensi rapat), **QR & Hadir** (kelola agenda), dan **Pengumuman** (kirim info resmi).
+   - Tersedia kotak akses cepat 2×2: **Scan QR** (presensi rapat), **QR & Hadir** (kelola agenda), **Pengumuman** (kirim info resmi), dan **Daftar Anggota** (langsung menuju sub-tab lihat & unduh daftar anggota).
 2. **Mengirim & Menyematkan Pengumuman:**
    - Ketuk tombol **Buat** di bagian *Pengumuman Organisasi* (atau lewat Akses Cepat), isi judul & isi pengumuman, aktifkan sakelar **Sematkan** bila penting agar tampil di urutan teratas, lalu kirim. Ketua dapat menyematkan atau menghapus pengumuman yang dibuatnya sendiri.
 3. **Mengelola Agenda Rapat, QR & Presensi Manual (Tab `Kelola`):**
@@ -198,7 +199,9 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 4. **Membuat & Mengelola Polling Terbuka (Tab `Polling`):**
    - Ketuk tombol `+`, tulis pertanyaan, deskripsi, 2–8 pilihan jawaban, dan aktifkan/nonaktifkan izin komentar anggota.
    - Ketua dapat mengubah status polling menjadi **Tutup Polling** atau **Buka Kembali** kapan saja.
-5. **Presensi Pribadi, Kas & Voting:**
+5. **Lihat & Unduh Daftar Anggota (Sub-tab `Daftar Anggota` / Akses Cepat Beranda):**
+   - Ketuk **Daftar Anggota** di Beranda atau buka tab **Kelola → Daftar Anggota** untuk melihat ringkasan jumlah anggota, mencari nama/`@username`, menyaring per jabatan, serta mengunduh/membagikan **PDF berkop BAMPER '08** atau **File Excel (`.xlsx`)** (akun `SUPER_ADMIN` otomatis dikecualikan).
+6. **Presensi Pribadi, Kas & Voting:**
    - Menggunakan tombol **Scan QR** di tengah *Capsule Dock* untuk melakukan presensi pribadi, memantau serta mengekspor laporan **Kas** (tanpa hak mengubah transaksi), dan berpartisipasi mengisi/mengubah suara pada **Polling Terbuka**.
 
 ---
@@ -210,7 +213,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 #### Kemampuan & Langkah Penggunaan Utama
 1. **Beranda & Akses Cepat Wakil Ketua:**
    - Memantau ringkasan kas (saldo, grafik tren, pemasukan & pengeluaran), agenda aktif, serta polling terbaru langsung dari **Beranda**.
-   - Tersedia akses cepat utama: **Scan QR** (presensi rapat pribadi), **QR & Hadir** (kelola agenda & presensi anggota), dan **Pengumuman** (kirim info resmi).
+   - Tersedia akses cepat utama 2×2: **Scan QR** (presensi rapat pribadi), **QR & Hadir** (kelola agenda & presensi anggota), **Pengumuman** (kirim info resmi), dan **Daftar Anggota** (langsung menuju sub-tab lihat & unduh daftar anggota).
 2. **Mengirim & Menyematkan Pengumuman:**
    - Ketuk **Buat** di bagian *Pengumuman Organisasi* (atau lewat Akses Cepat), isi judul dan isi pengumuman, aktifkan sakelar **Sematkan** bila diperlukan, lalu kirim. Wakil Ketua dapat menyematkan atau menghapus pengumuman miliknya sendiri.
 3. **Mengelola Agenda Rapat, QR & Presensi Manual (Tab `Kelola`):**
@@ -219,7 +222,9 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
    - Ketuk **Daftar Hadir** untuk mengedit manual status kehadiran anggota (`Hadir`, `Izin`, `Tidak Hadir`) beserta catatan serta mengekspor rekap PDF/CSV.
 4. **Membuat & Mengelola Polling Terbuka (Tab `Polling`):**
    - Ketuk tombol `+`, tulis pertanyaan, deskripsi, 2–8 pilihan jawaban, dan atur izin komentar anggota, serta tutup atau buka kembali polling kapan saja.
-5. **Presensi Pribadi, Kas & Voting:**
+5. **Lihat & Unduh Daftar Anggota (Sub-tab `Daftar Anggota` / Akses Cepat Beranda):**
+   - Sama seperti Ketua, Wakil Ketua dapat membuka **Kelola → Daftar Anggota** untuk mencari/menyaring anggota dan mengunduh daftar ke **PDF** atau **Excel (`.xlsx`)** tanpa menyertakan `SUPER_ADMIN`.
+6. **Presensi Pribadi, Kas & Voting:**
    - Menggunakan tombol **Scan QR** di tengah *Capsule Dock* untuk presensi pribadi, memantau serta mengekspor laporan **Kas** (tanpa hak mengubah transaksi), dan berpartisipasi mengisi/mengubah suara pada **Polling Terbuka**.
 
 ---
@@ -243,7 +248,8 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
    - Ketuk tombol edit pada baris anggota untuk menetapkan status **Hadir**, **Izin**, atau **Tidak Hadir** beserta keterangan (misalnya alasan izin).
 4. **Ekspor Rekap Presensi Resmi (PDF & CSV):**
    - Ketuk **Ekspor** pada kartu agenda atau dari dalam lembar Daftar Hadir untuk menyimpan atau membagikan laporan rekapitulasi kehadiran dalam format **PDF (berkop BAMPER '08)** atau **CSV**.
-5. **Pengumuman, Polling & Aktivitas Anggota:**
+5. **Daftar Anggota, Pengumuman, Polling & Aktivitas Anggota:**
+   - Sekretaris dapat membuka **Kelola → Daftar Anggota** (atau lewat akses cepat **Daftar Anggota** di Beranda) untuk melihat dan mengunduh daftar anggota ke **PDF** atau **Excel (`.xlsx`)** tanpa menyertakan akun `SUPER_ADMIN`.
    - Sekretaris berwenang membuat **Pengumuman** (dan mengelola pengumuman miliknya sendiri), membuat serta membuka/menutup **Polling Terbuka**, memantau serta mengekspor **Transparansi Kas**, dan melakukan **Scan QR** untuk presensi dirinya sendiri.
 
 ---
@@ -267,7 +273,8 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
    - Ketuk kartu transaksi untuk melihat detail lengkap, ketuk ikon **Pensil** untuk mengoreksi data/nominal transaksi, atau ikon **Tempat Sampah** untuk menghapus transaksi beserta penyesuaian saldo otomatis.
 4. **Ekspor Laporan Keuangan (PDF & CSV):**
    - Ketuk tombol **Ekspor** di pojok kanan atas tab *Kas* untuk menyimpan atau membagikan laporan keuangan resmi berkop **BAMPER '08** (PDF) maupun tabel **CSV**.
-5. **Pengumuman, Presensi & Polling:**
+5. **Daftar Anggota, Pengumuman, Presensi & Polling:**
+   - Melalui akses cepat **Daftar Anggota** di Beranda maupun tab **Kelola → Daftar Anggota**, Bendahara dapat melihat direktori anggota (tanpa `SUPER_ADMIN`) dan mengunduhnya ke **PDF** atau **Excel (`.xlsx`)**.
    - Melalui Akses Cepat **Pengumuman** di Beranda, Bendahara dapat mengirim pengumuman resmi (seperti informasi iuran/kas). Bendahara juga tetap dapat melakukan **Scan QR** presensi, melihat jadwal **Agenda**, dan mengisi/mengubah suara pada **Polling Terbuka**.
 
 ---

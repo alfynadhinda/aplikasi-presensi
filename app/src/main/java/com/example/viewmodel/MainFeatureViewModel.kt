@@ -251,7 +251,7 @@ class MainFeatureViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val allUsersState: StateFlow<UiState<List<UserProfile>>> = currentProfileFlow
         .flatMapLatest { profile ->
-            if (profile?.parsedRole?.canManageUsers == true) {
+            if (profile?.parsedRole?.canViewMembersDirectory == true) {
                 superAdminRepository.observeAllUsers()
                     .map<List<UserProfile>, UiState<List<UserProfile>>> { UiState.Success(it) }
                     .catch { error -> emit(unwrapFirestoreError(error, "Gagal memuat daftar akun")) }
@@ -1047,7 +1047,7 @@ class MainFeatureViewModel(
             txRes.onSuccess { txs ->
                 val uriRes = when (format) {
                     ExportFormat.PDF -> exportService.createShareableFinancePdf(summary, txs, filterLabel)
-                    ExportFormat.CSV -> exportService.createShareableFinanceCsv(summary, txs, filterLabel)
+                    ExportFormat.CSV, ExportFormat.XLSX -> exportService.createShareableFinanceCsv(summary, txs, filterLabel)
                 }
                 uriRes.onSuccess { uri ->
                     _shareUriEvent.value = uri to format.mimeType
@@ -1079,7 +1079,7 @@ class MainFeatureViewModel(
             agendaRepository.fetchRosterForExport(agenda.id).onSuccess { roster ->
                 val uriRes = when (format) {
                     ExportFormat.PDF -> exportService.createShareableAttendancePdf(agenda, roster)
-                    ExportFormat.CSV -> exportService.createShareableAttendanceCsv(agenda, roster)
+                    ExportFormat.CSV, ExportFormat.XLSX -> exportService.createShareableAttendanceCsv(agenda, roster)
                 }
                 uriRes.onSuccess { uri ->
                     _shareUriEvent.value = uri to format.mimeType
@@ -1130,11 +1130,17 @@ class MainFeatureViewModel(
     }
 
     fun shareMembersReport(format: ExportFormat, users: List<UserProfile>, filterLabel: String) {
+        val exportUsers = users.filter { it.parsedRole != UserRole.SUPER_ADMIN }
+        if (exportUsers.isEmpty()) {
+            _snackbarMessage.value = "Tidak ada data anggota yang dapat diekspor."
+            return
+        }
         viewModelScope.launch {
             _actionBusy.value = true
             val uriRes = when (format) {
-                ExportFormat.PDF -> exportService.createShareableMembersPdf(users, filterLabel)
-                ExportFormat.CSV -> exportService.createShareableMembersCsv(users, filterLabel)
+                ExportFormat.PDF -> exportService.createShareableMembersPdf(exportUsers, filterLabel)
+                ExportFormat.CSV -> exportService.createShareableMembersCsv(exportUsers, filterLabel)
+                ExportFormat.XLSX -> exportService.createShareableMembersXlsx(exportUsers, filterLabel)
             }
             uriRes.onSuccess { uri ->
                 _shareUriEvent.value = uri to format.mimeType
@@ -1146,13 +1152,18 @@ class MainFeatureViewModel(
     }
 
     fun requestSaveMembersReport(format: ExportFormat, users: List<UserProfile>, filterLabel: String) {
+        val exportUsers = users.filter { it.parsedRole != UserRole.SUPER_ADMIN }
+        if (exportUsers.isEmpty()) {
+            _snackbarMessage.value = "Tidak ada data anggota yang dapat diekspor."
+            return
+        }
         val safeFilter = filterLabel.replace(Regex("[^a-zA-Z0-9]+"), "_").take(20)
         _pendingSafExport.value = PendingExportRequest(
             target = ExportTarget.MEMBERS,
             format = format,
             suggestedFileName = "Daftar_Anggota_${safeFilter}.${format.extension}",
             filterLabel = filterLabel,
-            users = users
+            users = exportUsers
         )
     }
 
@@ -1191,7 +1202,7 @@ class MainFeatureViewModel(
                         .onSuccess { txs ->
                             val res = when (req.format) {
                                 ExportFormat.PDF -> exportService.writeFinancePdfToUri(uri, summary, txs, req.filterLabel)
-                                ExportFormat.CSV -> exportService.writeFinanceCsvToUri(uri, summary, txs, req.filterLabel)
+                                ExportFormat.CSV, ExportFormat.XLSX -> exportService.writeFinanceCsvToUri(uri, summary, txs, req.filterLabel)
                             }
                             res.onSuccess { _snackbarMessage.value = "Laporan ${req.format.labelId} tersimpan." }
                                 .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan file." }
@@ -1205,7 +1216,7 @@ class MainFeatureViewModel(
                             .onSuccess { roster ->
                                 val res = when (req.format) {
                                     ExportFormat.PDF -> exportService.writeAttendancePdfToUri(uri, agenda, roster)
-                                    ExportFormat.CSV -> exportService.writeAttendanceCsvToUri(uri, agenda, roster)
+                                    ExportFormat.CSV, ExportFormat.XLSX -> exportService.writeAttendanceCsvToUri(uri, agenda, roster)
                                 }
                                 res.onSuccess { _snackbarMessage.value = "Rekap presensi ${req.format.labelId} tersimpan." }
                                     .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan file." }
@@ -1222,6 +1233,7 @@ class MainFeatureViewModel(
                     val res = when (req.format) {
                         ExportFormat.PDF -> exportService.writeMembersPdfToUri(uri, req.users, req.filterLabel)
                         ExportFormat.CSV -> exportService.writeMembersCsvToUri(uri, req.users, req.filterLabel)
+                        ExportFormat.XLSX -> exportService.writeMembersXlsxToUri(uri, req.users, req.filterLabel)
                     }
                     res.onSuccess { _snackbarMessage.value = "Daftar anggota ${req.format.labelId} tersimpan." }
                         .onFailure { _snackbarMessage.value = it.message ?: "Gagal menyimpan daftar anggota." }

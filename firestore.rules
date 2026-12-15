@@ -60,6 +60,10 @@ service cloud.firestore {
       return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'BENDAHARA'];
     }
 
+    function isMemberDirectoryViewer() {
+      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'WAKIL_KETUA', 'SEKRETARIS', 'BENDAHARA'];
+    }
+
     function isAnnouncementManager() {
       return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'WAKIL_KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT'];
     }
@@ -283,8 +287,8 @@ service cloud.firestore {
     // 2. Users & Roles
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) &&
-                    (request.auth.uid == userId || isSuperAdmin() || isAgendaManager());
-      allow list: if isSignedIn() && (isSuperAdmin() || isAgendaManager());
+                    (request.auth.uid == userId || isMemberDirectoryViewer());
+      allow list: if isSignedIn() && isMemberDirectoryViewer();
 
       allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         // First-run Super Admin bootstrap

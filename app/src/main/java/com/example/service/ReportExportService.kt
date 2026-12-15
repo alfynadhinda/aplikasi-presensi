@@ -21,6 +21,8 @@ import com.example.model.FinanceTransaction
 import com.example.model.RosterAttendanceItem
 import com.example.model.TransactionType
 import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.util.XlsxWorkbookWriter
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
 import com.example.util.formatShortDate
@@ -193,6 +195,29 @@ class ReportExportService(private val context: Context) {
         runCatching {
             val file = createExportFile("Daftar_Anggota_BAMPER08_${System.currentTimeMillis()}.csv")
             FileOutputStream(file).use { writeMembersCsvStream(it, users, filterLabel) }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }
+    }
+
+    suspend fun writeMembersXlsxToUri(
+        uri: Uri,
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val out = context.contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Gagal membuka file tujuan.")
+            out.use { writeMembersXlsxStream(it, users, filterLabel) }
+        }
+    }
+
+    suspend fun createShareableMembersXlsx(
+        users: List<UserProfile>,
+        filterLabel: String
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val file = createExportFile("Daftar_Anggota_BAMPER08_${System.currentTimeMillis()}.xlsx")
+            FileOutputStream(file).use { writeMembersXlsxStream(it, users, filterLabel) }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
     }
@@ -748,6 +773,7 @@ class ReportExportService(private val context: Context) {
         users: List<UserProfile>,
         filterLabel: String
     ) {
+        val exportUsers = users.filter { it.parsedRole != UserRole.SUPER_ADMIN }
         val doc = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
@@ -768,9 +794,9 @@ class ReportExportService(private val context: Context) {
             subtitle = "Filter: $filterLabel • Dicetak: $printTime"
         )
 
-        val activeCount = users.count { it.active }
-        val inactiveCount = users.size - activeCount
-        val pendingPassCount = users.count { it.mustChangePassword }
+        val activeCount = exportUsers.count { it.active }
+        val inactiveCount = exportUsers.size - activeCount
+        val pendingPassCount = exportUsers.count { it.mustChangePassword }
 
         val summaryPaint = Paint().apply { color = Color.parseColor("#F1F4F6") }
         val borderPaint = Paint().apply {
@@ -787,7 +813,7 @@ class ReportExportService(private val context: Context) {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         canvas.drawText(
-            "Total Akun: ${users.size}   |   Aktif: $activeCount   |   Nonaktif: $inactiveCount   |   Wajib Ganti Sandi: $pendingPassCount",
+            "Total Akun: ${exportUsers.size}   |   Aktif: $activeCount   |   Nonaktif: $inactiveCount   |   Wajib Ganti Sandi: $pendingPassCount",
             margin + 14f,
             y + 28f,
             statPaint
@@ -819,10 +845,10 @@ class ReportExportService(private val context: Context) {
 
         y = drawTableHeader(y)
 
-        if (users.isEmpty()) {
+        if (exportUsers.isEmpty()) {
             canvas.drawText("Tidak ada akun anggota pada filter ini.", margin + 8f, y + 18f, rowText)
         } else {
-            users.forEachIndexed { idx, user ->
+            exportUsers.forEachIndexed { idx, user ->
                 if (y > pageHeight - 54f) {
                     drawPageFooter(canvas, pageWidth, pageHeight, margin, pageNumber)
                     doc.finishPage(page)
@@ -857,15 +883,16 @@ class ReportExportService(private val context: Context) {
         users: List<UserProfile>,
         filterLabel: String
     ) {
+        val exportUsers = users.filter { it.parsedRole != UserRole.SUPER_ADMIN }
         val sb = StringBuilder()
         sb.append('\uFEFF')
         sb.appendLine("Daftar Anggota BAMPER '08 - Brigade Anak Muda Peduli Masyarakat")
         sb.appendLine("Filter,${csvCell(filterLabel)}")
         sb.appendLine("Dicetak,${csvCell(formatDateTime(System.currentTimeMillis()))}")
-        sb.appendLine("Total Akun,${users.size}")
+        sb.appendLine("Total Akun,${exportUsers.size}")
         sb.appendLine()
         sb.appendLine("No,Nama Lengkap,Username,Jabatan,Kode Role,Status Akun,Wajib Ganti Password")
-        users.forEachIndexed { idx, user ->
+        exportUsers.forEachIndexed { idx, user ->
             sb.appendLine(
                 listOf(
                     (idx + 1).toString(),
@@ -879,6 +906,19 @@ class ReportExportService(private val context: Context) {
             )
         }
         output.write(sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeMembersXlsxStream(
+        output: OutputStream,
+        users: List<UserProfile>,
+        filterLabel: String
+    ) {
+        XlsxWorkbookWriter.writeMembersWorkbook(
+            output = output,
+            users = users,
+            filterLabel = filterLabel,
+            generatedAtLabel = formatDateTime(System.currentTimeMillis())
+        )
     }
 
     private fun writeMemberTemplateCsvStream(output: OutputStream) {

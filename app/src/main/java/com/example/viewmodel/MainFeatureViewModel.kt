@@ -17,6 +17,7 @@ import com.example.data.friendlyFirestoreMessage
 import com.example.model.Agenda
 import com.example.model.Announcement
 import com.example.model.AppNotification
+import com.example.model.AppUpdateConfig
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
 import com.example.model.ExportFormat
@@ -78,6 +79,11 @@ data class CsvImportReport(
     val skippedRows: List<CsvSkippedRow>
 )
 
+data class AppUpdateCheckDialogState(
+    val config: AppUpdateConfig?,
+    val checkedFromServer: Boolean
+)
+
 class MainFeatureViewModel(
     private val appContext: Context,
     private val currentUserId: String,
@@ -127,6 +133,25 @@ class MainFeatureViewModel(
 
     private val _databaseCleanupResult = MutableStateFlow<DatabaseCleanupResult?>(null)
     val databaseCleanupResult: StateFlow<DatabaseCleanupResult?> = _databaseCleanupResult.asStateFlow()
+
+    private val _appUpdateCheckBusy = MutableStateFlow(false)
+    val appUpdateCheckBusy: StateFlow<Boolean> = _appUpdateCheckBusy.asStateFlow()
+
+    private val _appUpdateDialogState = MutableStateFlow<AppUpdateCheckDialogState?>(null)
+    val appUpdateDialogState: StateFlow<AppUpdateCheckDialogState?> = _appUpdateDialogState.asStateFlow()
+
+    val appUpdateConfigState: StateFlow<AppUpdateConfig?> = currentProfileFlow
+        .let { flow ->
+            @OptIn(ExperimentalCoroutinesApi::class)
+            flow.flatMapLatest { profile ->
+                if (profile != null && profile.active) {
+                    superAdminRepository.observeAppUpdateConfig()
+                } else {
+                    flowOf(null)
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val financeSummaryState: StateFlow<UiState<FinanceSummary>> = financeRepository.observeSummary()
         .map<FinanceSummary, UiState<FinanceSummary>> { UiState.Success(it) }
@@ -736,8 +761,10 @@ class MainFeatureViewModel(
         _csvImportReport.value = null
     }
 
-    fun updateUserRoleAndStatus(
+    fun updateUserAccountByAdmin(
         targetUser: UserProfile,
+        newUsername: String,
+        newFullName: String? = null,
         newRole: UserRole,
         active: Boolean,
         requirePasswordChange: Boolean,
@@ -746,14 +773,121 @@ class MainFeatureViewModel(
     ) {
         viewModelScope.launch {
             _actionBusy.value = true
-            superAdminRepository.updateUserRoleAndStatus(targetUser, newRole, active, requirePasswordChange, actor)
-                .onSuccess {
-                    _snackbarMessage.value = "Profil @${targetUser.username} diperbarui."
-                    onSuccess()
+            superAdminRepository.updateUserAccountByAdmin(
+                targetUser = targetUser,
+                rawNewUsername = newUsername,
+                newFullName = newFullName,
+                newRole = newRole,
+                active = active,
+                requirePasswordChange = requirePasswordChange,
+                actor = actor
+            ).onSuccess {
+                val cleanNewUsername = AuthRepository.normalizeUsername(newUsername)
+                _snackbarMessage.value = if (cleanNewUsername != AuthRepository.normalizeUsername(targetUser.username)) {
+                    "Username diubah ke @$cleanNewUsername & profil diperbarui."
+                } else {
+                    "Profil @$cleanNewUsername diperbarui."
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Gagal memperbarui akun."
+            }
+            _actionBusy.value = false
+        }
+    }
+
+    fun updateSuperAdminOwnProfile(
+        currentProfile: UserProfile,
+        newFullName: String,
+        newUsername: String,
+        onSuccess: () -> Unit
+    ) {
+        if (_actionBusy.value) return
+        val normalizedOld = AuthRepository.normalizeUsername(currentProfile.username)
+        val normalizedNew = AuthRepository.normalizeUsername(newUsername)
+        viewModelScope.launch {
+            _actionBusy.value = true
+            val result = if (normalizedNew == normalizedOld) {
+                authRepository.updateOwnName(newFullName)
+            } else {
+                superAdminRepository.updateUserAccountByAdmin(
+                    targetUser = currentProfile,
+                    rawNewUsername = normalizedNew,
+                    newFullName = newFullName,
+                    newRole = UserRole.SUPER_ADMIN,
+                    active = true,
+                    requirePasswordChange = currentProfile.mustChangePassword,
+                    actor = currentProfile
+                )
+            }
+            result.onSuccess {
+                _snackbarMessage.value = if (normalizedNew != normalizedOld) {
+                    "Profil & username @$normalizedNew berhasil diperbarui."
+                } else {
+                    "Nama profil berhasil diperbarui."
+                }
+                onSuccess()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Gagal memperbarui profil."
+            }
+            _actionBusy.value = false
+        }
+    }
+
+    fun checkForAppUpdate() {
+        if (_appUpdateCheckBusy.value) return
+        viewModelScope.launch {
+            _appUpdateCheckBusy.value = true
+            superAdminRepository.fetchAppUpdateConfigFromServer()
+                .onSuccess { remoteConfig ->
+                    _appUpdateDialogState.value = AppUpdateCheckDialogState(
+                        config = remoteConfig ?: appUpdateConfigState.value,
+                        checkedFromServer = true
+                    )
                 }
                 .onFailure { err ->
-                    _snackbarMessage.value = err.message ?: "Gagal memperbarui akun."
+                    _snackbarMessage.value = err.message ?: "Gagal memeriksa pembaruan aplikasi."
                 }
+            _appUpdateCheckBusy.value = false
+        }
+    }
+
+    fun openCurrentAppUpdateDialog() {
+        _appUpdateDialogState.value = AppUpdateCheckDialogState(
+            config = appUpdateConfigState.value,
+            checkedFromServer = false
+        )
+    }
+
+    fun dismissAppUpdateDialog() {
+        _appUpdateDialogState.value = null
+    }
+
+    fun publishAppUpdate(
+        latestVersionCode: Long,
+        latestVersionName: String,
+        driveUrl: String,
+        releaseNotes: String,
+        notifyMembers: Boolean,
+        actor: UserProfile,
+        onSuccess: () -> Unit
+    ) {
+        if (_actionBusy.value) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.publishAppUpdateConfig(
+                latestVersionCode = latestVersionCode,
+                latestVersionName = latestVersionName,
+                driveUrl = driveUrl,
+                releaseNotes = releaseNotes,
+                notifyMembers = notifyMembers,
+                actor = actor
+            ).onSuccess {
+                _snackbarMessage.value = "Info pembaruan aplikasi v${latestVersionName.trim()} berhasil dipublikasikan."
+                onSuccess()
+            }.onFailure { err ->
+                _snackbarMessage.value = err.message ?: "Gagal mempublikasikan info pembaruan aplikasi."
+            }
             _actionBusy.value = false
         }
     }

@@ -886,6 +886,7 @@ class ReportExportService(private val context: Context) {
         sb.append('\uFEFF')
         sb.appendLine("username,nama_lengkap,role,password_sementara")
         sb.appendLine("contoh.anggota1,Contoh Nama Anggota,ANGGOTA,bamper08")
+        sb.appendLine("contoh.wakil.ketua,Contoh Wakil Ketua,WAKIL_KETUA,")
         sb.appendLine("contoh.bendahara.rt,Contoh Bendahara RT,BENDAHARA_RT,")
         output.write(sb.toString().toByteArray(Charsets.UTF_8))
     }

@@ -14,6 +14,7 @@ const emulatorPort = parseInt(emulatorPortStr, 10);
 
 const SUPER_UID = "super_uid_1";
 const KETUA_UID = "ketua_uid_2";
+const WAKIL_UID = "wakil_uid_7";
 const SEKRE_UID = "sekre_uid_3";
 const BENDA_UID = "benda_uid_4";
 const BENDA_RT_UID = "benda_rt_uid_6";
@@ -55,6 +56,7 @@ async function seedRoles() {
     const users = [
       [SUPER_UID, "superadmin", "Super Admin BAMPER", "SUPER_ADMIN", false],
       [KETUA_UID, "ketua08", "Ketua Umum", "KETUA", false],
+      [WAKIL_UID, "wakilketua08", "Wakil Ketua", "WAKIL_KETUA", false],
       [SEKRE_UID, "sekretaris08", "Sekretaris Organisasi", "SEKRETARIS", false],
       [BENDA_UID, "bendahara08", "Bendahara Kas", "BENDAHARA", false],
       [BENDA_RT_UID, "bendaharart08", "Bendahara RT 01", "BENDAHARA_RT", false],
@@ -551,9 +553,9 @@ test("Super Admin user deletion: only non-SUPER_ADMIN users & their records can 
   await assertFails(anggotaDb.collection("agendas").doc("ag_del").collection("attendances").doc(ANGGOTA_UID).delete());
   await assertFails(ketuaDb.collection("polls").doc("poll_del").collection("votes").doc(ANGGOTA_UID).delete());
 
-  // Super Admin cannot delete self or another SUPER_ADMIN
+  // Super Admin cannot delete self, while stale secondary Super Admin docs can be cleaned during reset
   await assertFails(superDb.collection("users").doc(SUPER_UID).delete());
-  await assertFails(superDb.collection("users").doc("super_uid_2").delete());
+  await assertSucceeds(superDb.collection("users").doc("super_uid_2").delete());
 
   // Super Admin can delete non-SUPER_ADMIN user's attendance, vote, username mapping, and profile
   await assertSucceeds(superDb.collection("agendas").doc("ag_del").collection("attendances").doc(ANGGOTA_UID).delete());
@@ -1180,6 +1182,27 @@ test("Super Admin database cleanup wipes all operational data, resets cash to 0,
       status: "PENDING",
       createdAt: now,
     });
+    await db.collection("users").doc("super_uid_old").set({
+      username: "super_lama",
+      fullName: "Super Admin Lama",
+      role: "SUPER_ADMIN",
+      mustChangePassword: false,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("usernames").doc("super_lama").set({
+      uid: "super_uid_old",
+      authEmail: "super_lama@bamper08.internal",
+      active: true,
+      createdAt: now,
+    });
+    await db.collection("usernames").doc("akun_yatim_lama").set({
+      uid: "uid_hilang_lama",
+      authEmail: "akun_yatim_lama@bamper08.internal",
+      active: true,
+      createdAt: now,
+    });
     await db.collection("audit_logs").doc("log_clean_1").set({
       actorUid: SUPER_UID,
       actorName: "Super Admin BAMPER",
@@ -1190,10 +1213,11 @@ test("Super Admin database cleanup wipes all operational data, resets cash to 0,
     });
   });
 
-  // Non-Super Admin cannot wipe data or audit logs
+  // Non-Super Admin cannot wipe data, list usernames, or delete audit logs/users
   await assertFails(ketuaDb.collection("agendas").doc("ag_clean_1").delete());
   await assertFails(ketuaDb.collection("audit_logs").doc("log_clean_1").delete());
   await assertFails(ketuaDb.collection("users").doc(ANGGOTA_UID).delete());
+  await assertFails(ketuaDb.collection("usernames").get());
 
   // 1. Delete subcollections before parents
   await assertSucceeds(
@@ -1225,32 +1249,34 @@ test("Super Admin database cleanup wipes all operational data, resets cash to 0,
   await assertSucceeds(superDb.collection("notifications").doc("notif_clean_1").delete());
   await assertSucceeds(superDb.collection("password_reset_requests").doc("reset_clean_1").delete());
 
-  // 4. Delete non-Super Admin users & their username mappings (Super Admin cannot delete self)
-  const nonSuperAccounts = [
-    [KETUA_UID, "ketua08"],
-    [SEKRE_UID, "sekretaris08"],
-    [BENDA_UID, "bendahara08"],
-    [BENDA_RT_UID, "bendaharart08"],
-    [ANGGOTA_UID, "anggota08"],
-  ];
-  for (const [uid, username] of nonSuperAccounts) {
-    await assertSucceeds(superDb.collection("usernames").doc(username).delete());
-    await assertSucceeds(superDb.collection("users").doc(uid).delete());
+  // 4. List all usernames (including orphans) & delete every user/mapping except active logged-in Super Admin
+  const allUsernamesSnap = await assertSucceeds(superDb.collection("usernames").get());
+  for (const doc of allUsernamesSnap.docs) {
+    if (doc.id !== "superadmin") {
+      await assertSucceeds(doc.ref.delete());
+    }
+  }
+  const allUsersSnap = await assertSucceeds(superDb.collection("users").get());
+  for (const doc of allUsersSnap.docs) {
+    if (doc.id !== SUPER_UID) {
+      await assertSucceeds(doc.ref.delete());
+    }
   }
   await assertFails(superDb.collection("users").doc(SUPER_UID).delete());
 
   // 5. Delete all audit_logs last
   await assertSucceeds(superDb.collection("audit_logs").doc("log_clean_1").delete());
 
-  // Verify database state: empty operational collections & only Super Admin + bootstrap preserved
+  // Verify database state: empty operational collections & ONLY logged-in Super Admin + its username + bootstrap preserved
   const usersAfter = await superDb.collection("users").get();
   assert.equal(usersAfter.size, 1);
   assert.equal(usersAfter.docs[0].id, SUPER_UID);
   assert.equal(usersAfter.docs[0].data().role, "SUPER_ADMIN");
 
-  const superUsernameSnap = await superDb.collection("usernames").doc("superadmin").get();
-  assert.equal(superUsernameSnap.exists, true);
-  assert.equal(superUsernameSnap.data().uid, SUPER_UID);
+  const usernamesAfter = await superDb.collection("usernames").get();
+  assert.equal(usernamesAfter.size, 1);
+  assert.equal(usernamesAfter.docs[0].id, "superadmin");
+  assert.equal(usernamesAfter.docs[0].data().uid, SUPER_UID);
 
   const bootstrapSnap = await superDb.collection("system_meta").doc("bootstrap").get();
   assert.equal(bootstrapSnap.exists, true);
@@ -1264,6 +1290,251 @@ test("Super Admin database cleanup wipes all operational data, resets cash to 0,
     assert.equal(snap.size, 0, `${emptyCol} should be empty after cleanup`);
   }
 });
+
+test("Wakil Ketua RBAC: matches Ketua permissions (Agenda, QR, Poll, Announcement, self QR) & blocked from Finance/Audit/Delete", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const wakilDb = testEnv.authenticatedContext(WAKIL_UID).firestore();
+
+  // Wakil Ketua creates agenda & toggles QR
+  await assertSucceeds(
+    wakilDb.collection("agendas").doc("ag_wakil_1").set({
+      title: "Rapat Koordinasi Wakil Ketua",
+      description: "Pembahasan acara kampung",
+      locationName: "Pendopo RW 08",
+      eventAt: new Date(Date.now() + 86400000),
+      qrToken: "WAKILQR12",
+      qrActive: true,
+      attendanceCount: 0,
+      createdByUid: WAKIL_UID,
+      createdByName: "Wakil Ketua",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Wakil Ketua self-scans QR attendance atomically
+  const scanBatch = wakilDb.batch();
+  scanBatch.set(wakilDb.collection("agendas").doc("ag_wakil_1").collection("attendances").doc(WAKIL_UID), {
+    uid: WAKIL_UID,
+    memberName: "Wakil Ketua",
+    username: "wakilketua08",
+    status: "HADIR",
+    method: "QR_SCAN",
+    note: "",
+    scannedAt: now,
+    updatedAt: now,
+  });
+  scanBatch.update(wakilDb.collection("agendas").doc("ag_wakil_1"), {
+    attendanceCount: 1,
+    updatedAt: now,
+  });
+  await assertSucceeds(scanBatch.commit());
+
+  // Wakil Ketua edits manual attendance for Anggota
+  await assertSucceeds(
+    wakilDb.collection("agendas").doc("ag_wakil_1").collection("attendances").doc(ANGGOTA_UID).set({
+      uid: ANGGOTA_UID,
+      memberName: "Anggota Aktif",
+      username: "anggota08",
+      status: "IZIN",
+      method: "MANUAL_ADMIN",
+      note: "Izin kerja lembur",
+      editedByUid: WAKIL_UID,
+      editedByName: "Wakil Ketua",
+      scannedAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Wakil Ketua creates poll & announcement
+  await assertSucceeds(
+    wakilDb.collection("polls").doc("poll_wakil_1").set({
+      question: "Tema Acara HUT RI?",
+      description: "Pilih konsep utama",
+      options: [
+        { id: "opt_1", label: "Karnaval", voteCount: 0 },
+        { id: "opt_2", label: "Pentas Seni", voteCount: 0 },
+      ],
+      totalVotes: 0,
+      active: true,
+      allowComments: true,
+      createdByUid: WAKIL_UID,
+      createdByName: "Wakil Ketua",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    wakilDb.collection("announcements").doc("ann_wakil_1").set({
+      title: "Undangan Rapat Wakil Ketua",
+      body: "Seluruh koordinator seksi diharap hadir tepat waktu.",
+      pinned: false,
+      authorUid: WAKIL_UID,
+      authorName: "Wakil Ketua",
+      authorRole: "WAKIL_KETUA",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Wakil Ketua CANNOT write finance, list audit_logs, or delete agendas/polls/users
+  await assertFails(
+    wakilDb.collection("transactions").doc("tx_wakil_illegal").set({
+      type: "INCOME",
+      amount: 50000,
+      category: "Kas",
+      title: "Ilegal",
+      notes: "",
+      transactionDate: now,
+      monthKey: "2026-12",
+      recordedByUid: WAKIL_UID,
+      recordedByName: "Wakil Ketua",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(wakilDb.collection("audit_logs").get());
+  await assertFails(wakilDb.collection("agendas").doc("ag_wakil_1").delete());
+  await assertFails(wakilDb.collection("polls").doc("poll_wakil_1").delete());
+  await assertFails(wakilDb.collection("users").doc(ANGGOTA_UID).delete());
+});
+
+test("Username Change: only Super Admin can change usernames & migrate username mappings", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const wakilDb = testEnv.authenticatedContext(WAKIL_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  // Non-Super Admin cannot change own or anyone else's username
+  await assertFails(
+    anggotaDb.collection("users").doc(ANGGOTA_UID).update({
+      username: "anggota08_baru",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    wakilDb.collection("users").doc(WAKIL_UID).update({
+      username: "wakil_baru",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    ketuaDb.collection("users").doc(ANGGOTA_UID).update({
+      username: "anggota08_ketua",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    ketuaDb.collection("usernames").doc("anggota08_ketua").set({
+      uid: ANGGOTA_UID,
+      authEmail: "anggota08@bamper08.internal",
+      active: true,
+      createdAt: now,
+    })
+  );
+
+  // Super Admin atomically updates anggota08 -> anggota08_baru & migrates usernames mapping
+  const batchMember = superDb.batch();
+  batchMember.update(superDb.collection("users").doc(ANGGOTA_UID), {
+    username: "anggota08_baru",
+    updatedAt: now,
+  });
+  batchMember.set(superDb.collection("usernames").doc("anggota08_baru"), {
+    uid: ANGGOTA_UID,
+    authEmail: "anggota08@bamper08.internal",
+    active: true,
+    createdAt: now,
+  });
+  batchMember.delete(superDb.collection("usernames").doc("anggota08"));
+  await assertSucceeds(batchMember.commit());
+
+  const oldMap = await superDb.collection("usernames").doc("anggota08").get();
+  const newMap = await superDb.collection("usernames").doc("anggota08_baru").get();
+  assert.equal(oldMap.exists, false);
+  assert.equal(newMap.exists, true);
+  assert.equal(newMap.data().authEmail, "anggota08@bamper08.internal");
+
+  // Super Admin can also update own username while keeping role=SUPER_ADMIN & active=true
+  const batchSelf = superDb.batch();
+  batchSelf.update(superDb.collection("users").doc(SUPER_UID), {
+    username: "superadmin_baru",
+    fullName: "Super Admin Utama",
+    updatedAt: now,
+  });
+  batchSelf.set(superDb.collection("usernames").doc("superadmin_baru"), {
+    uid: SUPER_UID,
+    authEmail: "superadmin@bamper08.internal",
+    active: true,
+    createdAt: now,
+  });
+  batchSelf.delete(superDb.collection("usernames").doc("superadmin"));
+  await assertSucceeds(batchSelf.commit());
+});
+
+test("App Update Config (/system_meta/app_update): Super Admin writes Drive link; active users read; others denied write", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const wakilDb = testEnv.authenticatedContext(WAKIL_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
+
+  const validUpdatePayload = {
+    latestVersionCode: 2,
+    latestVersionName: "1.1.0",
+    driveUrl: "https://drive.google.com/file/d/bamper08-v110/view?usp=sharing",
+    releaseNotes: "Menambahkan peran Wakil Ketua dan fitur cek update.",
+    updatedByUid: SUPER_UID,
+    updatedByName: "Super Admin BAMPER",
+    updatedAt: now,
+  };
+
+  // Non-Super Admin cannot create or update /system_meta/app_update
+  await assertFails(
+    wakilDb.collection("system_meta").doc("app_update").set({
+      ...validUpdatePayload,
+      updatedByUid: WAKIL_UID,
+      updatedByName: "Wakil Ketua",
+    })
+  );
+  await assertFails(
+    anggotaDb.collection("system_meta").doc("app_update").set({
+      ...validUpdatePayload,
+      updatedByUid: ANGGOTA_UID,
+      updatedByName: "Anggota Aktif",
+    })
+  );
+
+  // Invalid Drive URL rejected even for Super Admin
+  await assertFails(
+    superDb.collection("system_meta").doc("app_update").set({
+      ...validUpdatePayload,
+      driveUrl: "ftp://invalid-url",
+    })
+  );
+
+  // Super Admin publishes valid update config
+  await assertSucceeds(
+    superDb.collection("system_meta").doc("app_update").set(validUpdatePayload)
+  );
+
+  // Active users can read update config; unauthenticated cannot read or list system_meta
+  await assertSucceeds(anggotaDb.collection("system_meta").doc("app_update").get());
+  await assertSucceeds(wakilDb.collection("system_meta").doc("app_update").get());
+  await assertFails(unauthDb.collection("system_meta").doc("app_update").get());
+  await assertFails(anggotaDb.collection("system_meta").get());
+
+  // Non-Super Admin cannot delete update config; Super Admin can
+  await assertFails(wakilDb.collection("system_meta").doc("app_update").delete());
+  await assertSucceeds(superDb.collection("system_meta").doc("app_update").delete());
+});
+
 
 
 

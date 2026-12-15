@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -54,6 +55,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.model.AppUpdateConfig
 import com.example.model.AuditLog
 import com.example.model.PasswordResetRequest
 import com.example.model.ResetRequestStatus
@@ -79,7 +82,7 @@ enum class AuditCategoryFilter(val labelId: String) {
         val act = actionRaw.uppercase()
         return when (this) {
             ALL -> true
-            ACCOUNTS -> act.contains("USER") || act.contains("ROLE") || act.contains("RESET")
+            ACCOUNTS -> act.contains("USER") || act.contains("ROLE") || act.contains("RESET") || act.contains("APP_UPDATE")
             FINANCE -> act.contains("TRANSACTION") || act.contains("FINANCE") || act.contains("KAS")
             AGENDA -> act.contains("AGENDA") || act.contains("QR") || act.contains("ATTENDANCE")
             POLL_INFO -> act.contains("POLL") || act.contains("ANNOUNCEMENT") || act.contains("NOTIF")
@@ -91,11 +94,13 @@ fun LazyListScope.superAdminAccountsSection(
     currentProfile: UserProfile,
     allUsersState: UiState<List<UserProfile>>,
     passwordResetRequestsState: UiState<List<PasswordResetRequest>>,
+    appUpdateConfig: AppUpdateConfig?,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     selectedRoleFilter: UserRole?,
     onRoleFilterChange: (UserRole?) -> Unit,
     onOpenCreateUser: () -> Unit,
+    onOpenManageAppUpdate: () -> Unit,
     onOpenExportMembers: (List<UserProfile>, String) -> Unit,
     onOpenDownloadCsvTemplate: () -> Unit,
     onOpenImportCsv: () -> Unit,
@@ -129,6 +134,15 @@ fun LazyListScope.superAdminAccountsSection(
             activeUsers = users.count { it.active },
             pendingPasswordChange = users.count { it.mustChangePassword },
             pendingResetRequests = pendingResetCount
+        )
+    }
+
+    // 1b. App Update Publisher Card (Google Drive APK)
+    item(key = "admin_app_update_card") {
+        AdminAppUpdateCard(
+            config = appUpdateConfig,
+            isBusy = isBusy,
+            onOpenManageUpdate = onOpenManageAppUpdate
         )
     }
 
@@ -780,7 +794,7 @@ private fun UserAdminCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isSelf, onClick = onEdit)
+            .clickable(enabled = !isBusy, onClick = onEdit)
     ) {
         Row(
             modifier = Modifier.padding(14.dp),
@@ -842,16 +856,17 @@ private fun UserAdminCard(
                     )
                 }
             }
-            if (!isSelf) {
-                IconButton(
-                    onClick = onEdit,
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("edit_user_button_${user.username}")
-                ) {
-                    Icon(Icons.Filled.Edit, contentDescription = "Edit hak akses ${user.fullName}")
-                }
+            IconButton(
+                onClick = onEdit,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("edit_user_button_${user.username}")
+            ) {
+                Icon(
+                    Icons.Filled.Edit,
+                    contentDescription = if (isSelf) "Ubah username ${user.fullName}" else "Edit akun & username ${user.fullName}"
+                )
             }
             if (canDelete) {
                 IconButton(
@@ -991,7 +1006,7 @@ private fun SuperAdminDangerZoneCard(
                 }
             }
             Text(
-                text = "Menghapus seluruh akun anggota non-Super Admin, agenda & presensi, transaksi kas (saldo kembali ke Rp 0), polling, pengumuman, notifikasi, permintaan reset sandi, dan seluruh Audit Log. Akun Super Admin tetap dipertahankan agar dapat langsung login kembali.",
+                text = "Menghapus tuntas seluruh akun lain (termasuk Super Admin lama non-aktif & pemetaan username yatim), agenda & presensi, transaksi kas (saldo Rp 0), polling, pengumuman, notifikasi, permintaan reset sandi, dan Audit Log. Hanya akun Super Admin yang sedang login yang dipertahankan.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -1014,6 +1029,73 @@ private fun SuperAdminDangerZoneCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("Bersihkan Database (Sisakan Super Admin)")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAppUpdateCard(
+    config: AppUpdateConfig?,
+    isBusy: Boolean,
+    onOpenManageUpdate: () -> Unit
+) {
+    val bamperColors = LocalBamperColors.current
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shadowElevation = bamperColors.cardShadowElevation,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_app_update_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Pembaruan Aplikasi (Google Drive)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = if (config != null && config.latestVersionCode > 0L) {
+                            "Terdaftar: v${config.latestVersionName} (Build ${config.latestVersionCode}) • Terpasang: v${BuildConfig.VERSION_NAME}"
+                        } else {
+                            "Belum diatur • Versi terpasang saat ini v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onOpenManageUpdate,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_app_update_admin_button")
+            ) {
+                Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (config != null && config.latestVersionCode > 0L) "Perbarui Versi & Link Drive" else "Atur Link Update Google Drive")
             }
         }
     }

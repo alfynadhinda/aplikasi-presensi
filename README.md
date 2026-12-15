@@ -14,19 +14,20 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
    - Alur *first-run bootstrap* untuk menginisialisasi akun `SUPER_ADMIN` pertama secara aman (`system_meta/bootstrap`).
    - Fitur **Lupa Password?** di layar login yang mengirim permintaan resmi ke `SUPER_ADMIN`.
    - **Reset Password Sementara di Aplikasi**: `SUPER_ADMIN` dapat mengatur ulang kata sandi sementara akun anggota langsung dari aplikasi (wajib diganti saat login berikutnya), tanpa perlu membuka Firebase Console.
-   - **Manajemen Anggota Massal (`SUPER_ADMIN`)**: Mendukung **Unduh Daftar Anggota** (PDF berkop resmi & CSV), **Unduh Template CSV**, serta **Impor Akun Massal via CSV** dengan pratinjau validasi, kata sandi default cadangan, dan ringkasan baris dilewati/duplikat.
-   - **Pembersihan Database / Reset Produksi (`SUPER_ADMIN`)**: Tersedia kartu **Zona Berbahaya • Reset Database** di sub-tab **Kelola Akun** dengan konfirmasi ketik **`BERSIHKAN`** untuk mengosongkan seluruh data uji coba (akun anggota non-Super Admin, agenda, presensi, transaksi kas & saldo direset ke `Rp 0`, polling, pengumuman, notifikasi, permintaan reset sandi, dan seluruh Audit Log) sambil mempertahankan akun `SUPER_ADMIN` dan akses login-nya.
-   - **Profil Mandiri**: Setiap pengguna dapat mengubah **nama tampilan** melalui Pengaturan Profil, sementara `username` tetap terkunci agar identitas akun konsisten.
+   - **Ubah Username Khusus Super Admin**: Hanya `SUPER_ADMIN` yang dapat mengubah `username` akun anggota maupun `username`-nya sendiri secara atomik (`users` + pemetaan `usernames` tanpa memutus kata sandi); seluruh peran lain melihat `username` dalam keadaan terkunci.
+   - **Manajemen Anggota Massal (`SUPER_ADMIN`)**: Mendukung **Unduh Daftar Anggota** (PDF berkop resmi & CSV), **Unduh Template CSV**, serta **Impor Akun Massal via CSV** dengan pratinjau validasi, kata sandi default cadangan, dan ringkasan baris dilewati/duplikat (mendukung peran `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, dan `ANGGOTA`).
+   - **Pembersihan Database / Reset Produksi (`SUPER_ADMIN`)**: Tersedia kartu **Zona Berbahaya • Reset Database** di sub-tab **Kelola Akun** dengan konfirmasi ketik **`BERSIHKAN`** untuk mengosongkan seluruh data uji coba langsung dari server Firestore (seluruh akun lain termasuk Super Admin lama non-aktif, seluruh pemetaan `usernames` yatim, agenda, presensi, transaksi kas & saldo ke `Rp 0`, polling, pengumuman, notifikasi, permintaan reset sandi, dan Audit Log) serta memverifikasi hanya **1 akun Super Admin yang sedang login** yang tersisa, lengkap dengan panduan pembersihan sisa akun di **Firebase Console → Authentication**.
+   - **Profil Mandiri & Cek Update Aplikasi**: Setiap pengguna dapat mengubah **nama tampilan** dan memeriksa pembaruan aplikasi (**Cek Update Aplikasi** → unduh APK terbaru via tautan Google Drive yang dipublikasikan `SUPER_ADMIN`) melalui Pengaturan Profil maupun banner pembaruan otomatis di Beranda.
 
 2. **Beranda, Pengumuman & Pusat Notifikasi Interaktif**
-   - Ringkasan kas organisasi, agenda rapat mendatang, polling terbuka terbaru, dan akses cepat sesuai peran akun.
-   - **Pengumuman Organisasi**: `SUPER_ADMIN`, `KETUA`, `SEKRETARIS`, `BENDAHARA`, dan `BENDAHARA_RT` dapat membuat dan menyematkan (*Pin*) pengumuman resmi untuk seluruh anggota aktif.
-   - **Notifikasi Klik-Langsung ke Detail**: Mengetuk notifikasi di pusat notifikasi maupun notifikasi sistem Android akan mengarahkan pengguna langsung ke tab serta dialog detail terkait (Pengumuman, Agenda, Transaksi Kas, atau Polling), didukung sinkronisasi latar belakang **WorkManager**.
+   - Ringkasan kas organisasi, agenda rapat mendatang, polling terbuka terbaru, banner pembaruan aplikasi (saat versi baru tersedia), dan akses cepat sesuai peran akun.
+   - **Pengumuman Organisasi**: `SUPER_ADMIN`, `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, dan `BENDAHARA_RT` dapat membuat dan menyematkan (*Pin*) pengumuman resmi untuk seluruh anggota aktif.
+   - **Notifikasi Klik-Langsung ke Detail**: Mengetuk notifikasi di pusat notifikasi maupun notifikasi sistem Android akan mengarahkan pengguna langsung ke tab serta dialog detail terkait (Pengumuman, Agenda, Transaksi Kas, Polling, atau Info Pembaruan Aplikasi), didukung sinkronisasi latar belakang **WorkManager**.
 
 3. **Agenda Rapat & Presensi Kode QR**
    - Pembuatan agenda rapat dengan **pemilihan tanggal kalender bebas** (selain chip *Hari Ini / Besok / Lusa / +7 Hari*) serta **jam mulai fleksibel hingga menit (`HH:mm`, 24 jam)** melalui dial jam atau input ketik angka ditambah chip cepat, lengkap dengan kode QR dinamis (`ZXing`) yang dapat diaktifkan, dinonaktifkan, maupun dibuat ulang (*Regenerate*).
    - Pemindaian QR presensi langsung menggunakan **CameraX** + **ML Kit Barcode Scanning** lengkap dengan kontrol lampu senter.
-   - Edit manual status presensi anggota (`Hadir`, `Izin`, `Tidak Hadir`) beserta catatan oleh `SUPER_ADMIN`, `KETUA`, dan `SEKRETARIS`.
+   - Edit manual status presensi anggota (`Hadir`, `Izin`, `Tidak Hadir`) beserta catatan oleh `SUPER_ADMIN`, `KETUA`, `WAKIL_KETUA`, dan `SEKRETARIS`.
    - Akun `SUPER_ADMIN` dikecualikan dari daftar peserta, rekap ekspor presensi, serta pemindaian QR mandiri, namun tetap memegang penuh kendali administrasi agenda dan koreksi presensi anggota.
 
 4. **Transparansi Keuangan Kas**
@@ -36,7 +37,7 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
    - Pencatatan, penyuntingan, dan penghapusan transaksi oleh `BENDAHARA` dan `SUPER_ADMIN`, serta pencatatan transaksi kas baru (pemasukan/pengeluaran) oleh `BENDAHARA_RT`, lengkap dengan awalan `Rp ` dan pemisah titik ribuan otomatis saat mengetik nominal.
 
 5. **Polling Terbuka**
-   - Pembuatan polling dengan 2–8 pilihan jawaban dan opsi komentar anggota oleh `SUPER_ADMIN`, `KETUA`, dan `SEKRETARIS`.
+   - Pembuatan polling dengan 2–8 pilihan jawaban dan opsi komentar anggota oleh `SUPER_ADMIN`, `KETUA`, `WAKIL_KETUA`, dan `SEKRETARIS`.
    - Semua peran dapat memberikan suara, menulis komentar, serta **mengubah pilihan dan komentar** selama polling berstatus **Terbuka**.
    - Transparansi daftar pemilih lengkap dengan peran dan komentar; `SUPER_ADMIN` dapat menghapus polling maupun menghapus suara/komentar pemilih secara individual.
 
@@ -53,23 +54,26 @@ Aplikasi Android resmi untuk pengelolaan organisasi **Muda-Mudi BAMPER '08 (Brig
 
 ## Ringkasan Hak Akses Peran (RBAC)
 
-| Fitur / Akses | `SUPER_ADMIN` | `KETUA` | `SEKRETARIS` | `BENDAHARA` | `BENDAHARA_RT` | `ANGGOTA` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Ubah Nama Tampilan Profil Sendiri | Ya | Ya | Ya | Ya | Ya | Ya |
-| Kelola Akun, Peran, Reset Password & Impor/Unduh CSV | Ya | - | - | - | - | - |
-| Bersihkan Database Menyeluruh (Sisakan Super Admin) | Ya | - | - | - | - | - |
-| Lihat, Ekspor PDF & Hapus Audit Log Sistem | Ya | - | - | - | - | - |
-| Buat & Kelola Pengumuman | Ya | Ya | Ya | Ya | Ya | - |
-| Buat Agenda & Kelola Kode QR Presensi | Ya | Ya | Ya | - | - | - |
-| Edit Manual Presensi Anggota | Ya | Ya | Ya | - | - | - |
-| Hapus Agenda, Polling & Notifikasi Permanen | Ya | - | - | - | - | - |
-| Scan QR Presensi & Masuk Daftar Hadir | - | Ya | Ya | Ya | Ya | Ya |
-| Catat Transaksi Kas Baru (Masuk / Keluar) | Ya | - | - | Ya | Ya | - |
-| Edit & Hapus Transaksi Kas | Ya | - | - | Ya | - | - |
-| Lihat Transparansi Kas & Ekspor PDF/CSV | Ya | Ya | Ya | Ya | Ya | Ya |
-| Buat & Buka/Tutup Polling | Ya | Ya | Ya | - | - | - |
-| Isi & Ubah Suara/Komentar (Saat Terbuka) | Ya | Ya | Ya | Ya | Ya | Ya |
-| Hapus Suara Pemilih pada Polling | Ya | - | - | - | - | - |
+| Fitur / Akses | `SUPER_ADMIN` | `KETUA` | `WAKIL_KETUA` | `SEKRETARIS` | `BENDAHARA` | `BENDAHARA_RT` | `ANGGOTA` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Ubah Nama Tampilan Profil Sendiri | Ya | Ya | Ya | Ya | Ya | Ya | Ya |
+| Cek Update Aplikasi & Unduh APK (Google Drive) | Ya | Ya | Ya | Ya | Ya | Ya | Ya |
+| Ubah Username Akun (Anggota & Sendiri) | Ya | - | - | - | - | - | - |
+| Atur Versi Terbaru & Link Google Drive Update | Ya | - | - | - | - | - | - |
+| Kelola Akun, Peran, Reset Password & Impor/Unduh CSV | Ya | - | - | - | - | - | - |
+| Bersihkan Database Menyeluruh (Sisakan Super Admin) | Ya | - | - | - | - | - | - |
+| Lihat, Ekspor PDF & Hapus Audit Log Sistem | Ya | - | - | - | - | - | - |
+| Buat & Kelola Pengumuman | Ya | Ya | Ya | Ya | Ya | Ya | - |
+| Buat Agenda & Kelola Kode QR Presensi | Ya | Ya | Ya | Ya | - | - | - |
+| Edit Manual Presensi Anggota | Ya | Ya | Ya | Ya | - | - | - |
+| Hapus Agenda, Polling & Notifikasi Permanen | Ya | - | - | - | - | - | - |
+| Scan QR Presensi & Masuk Daftar Hadir | - | Ya | Ya | Ya | Ya | Ya | Ya |
+| Catat Transaksi Kas Baru (Masuk / Keluar) | Ya | - | - | - | Ya | Ya | - |
+| Edit & Hapus Transaksi Kas | Ya | - | - | - | Ya | - | - |
+| Lihat Transparansi Kas & Ekspor PDF/CSV | Ya | Ya | Ya | Ya | Ya | Ya | Ya |
+| Buat & Buka/Tutup Polling | Ya | Ya | Ya | Ya | - | - | - |
+| Isi & Ubah Suara/Komentar (Saat Terbuka) | Ya | Ya | Ya | Ya | Ya | Ya | Ya |
+| Hapus Suara Pemilih pada Polling | Ya | - | - | - | - | - | - |
 
 > Matriks detail beserta langkah penggunaan tiap fitur tersedia di [DOKUMENTASI.md](DOKUMENTASI.md).
 
@@ -100,9 +104,9 @@ Aplikasi menerapkan arsitektur **MVVM (Model-View-ViewModel)** + **Repository Pa
 │       │   ├── service/                     # Ekspor PDF/CSV & sinkronisasi notifikasi
 │       │   ├── ui/
 │       │   │   ├── components/              # CapsuleDockBar, grafik kas, komponen brand & field
-│       │   │   ├── screens/                 # Auth, Home, Agenda, SuperAdmin (+Reset DB), CSV Import, ScanQR, Finance, Poll
+│       │   │   ├── screens/                 # Auth, Home, Agenda, SuperAdmin (+Reset DB), AppUpdate, CSV Import, ScanQR, Finance, Poll
 │       │   │   └── theme/                   # ColorScheme, Typography, Shapes
-│       │   ├── util/                        # Helper jadwal kalender/jam, format Rupiah bertitik, parser CSV & validasi
+│       │   ├── util/                        # Helper jadwal, format Rupiah, pembanding versi update, parser CSV & validasi
 │       │   └── viewmodel/                   # AuthViewModel & MainFeatureViewModel
 │       └── res/                             # String, tema, ikon adaptif & drawable
 ├── docs/
@@ -123,6 +127,7 @@ Aplikasi menerapkan arsitektur **MVVM (Model-View-ViewModel)** + **Repository Pa
 Definisi lengkap struktur data dan aturan validasinya tersedia pada `firebase-blueprint.json` dan `firestore.rules`:
 
 - `/system_meta/bootstrap` — Pengunci inisialisasi `SUPER_ADMIN` pertama.
+- `/system_meta/app_update` — Konfigurasi versi APK terbaru, catatan rilis, dan tautan unduh Google Drive yang dikelola oleh `SUPER_ADMIN`.
 - `/users/{userId}` — Profil pengguna, username, peran (`role`), status aktif, dan `mustChangePassword`.
 - `/usernames/{username}` — Pemetaan keunikan `username` ke `uid`.
 - `/password_reset_requests/{requestId}` — Antrean permintaan reset password dari layar login untuk ditindaklanjuti `SUPER_ADMIN`.
@@ -152,10 +157,16 @@ Definisi lengkap struktur data dan aturan validasinya tersedia pada `firebase-bl
 FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 ```
 
-### 3. Pembersihan Data Uji Coba (Sisakan Akun Super Admin)
-1. Login ke aplikasi **Bamper Connect** menggunakan akun `SUPER_ADMIN`.
+### 3. Pembersihan Data Uji Coba (Sisakan Super Admin Aktif)
+1. Login ke aplikasi **Bamper Connect** menggunakan akun `SUPER_ADMIN` yang ingin dipertahankan.
 2. Buka tab **Kelola** → pilih chip **Kelola Akun**.
 3. Gulir ke bagian paling bawah pada kartu **Zona Berbahaya • Reset Database**, lalu ketuk **Bersihkan Database (Sisakan Super Admin)**.
 4. Periksa daftar data yang dihapus, ketik **`BERSIHKAN`** pada kolom konfirmasi, lalu ketuk **Hapus & Reset Sekarang**.
-5. Setelah selesai, seluruh koleksi operasional dan Audit Log menjadi kosong, saldo kas kembali ke `Rp 0`, serta akun `SUPER_ADMIN`, pemetaan `usernames`-nya, dan pengunci `system_meta/bootstrap` tetap utuh agar Super Admin dapat terus masuk dan mengelola organisasi dari awal.
+5. Aplikasi memverifikasi langsung ke server Firestore bahwa seluruh koleksi operasional, Audit Log, akun lain (termasuk Super Admin lama non-aktif), serta dokumen `usernames` yatim telah bersih dan tepat tersisa **1 akun Super Admin aktif** beserta pengunci `system_meta/bootstrap` (saldo kas kembali `Rp 0`).
+6. *(Opsional untuk bersih total di Firebase Authentication)*: Karena SDK klien Android tidak dapat menghapus akun Auth pengguna lain secara langsung, salin **Email Auth** / **UID** Super Admin aktif dari dialog hasil reset, buka **Firebase Console → Authentication → Users**, lalu hapus akun lama selain Email/UID Super Admin tersebut. Meski tidak dihapus manual di Authentication, akun lama sudah tidak dapat mengakses data aplikasi karena profil Firestore-nya telah dihapus.
 
+### 4. Publikasi Pembaruan APK via Google Drive (`SUPER_ADMIN`)
+1. Unggah berkas APK rilis terbaru ke Google Drive dan aktifkan akses berbagi (*Anyone with the link can view*).
+2. Buka aplikasi sebagai `SUPER_ADMIN`, masuk ke **Kelola → Kelola Akun → Atur Link Update** (atau melalui **Pengaturan Profil → Atur Link Update (Google Drive)**).
+3. Isi **Kode Versi (`versionCode`)**, **Nama Versi (`versionName`)**, tempel tautan Google Drive `https://...`, tambahkan catatan rilis, dan centang opsi kirim notifikasi bila ingin langsung memberi tahu seluruh anggota.
+4. Anggota yang masih memakai versi lebih lama akan melihat **Banner Pembaruan** otomatis di **Beranda** dan dapat mengecek status kapan saja lewat **Pengaturan Profil → Cek Update Aplikasi**.

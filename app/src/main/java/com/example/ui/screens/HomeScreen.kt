@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -83,9 +85,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AuthRepository
 import com.example.model.Agenda
 import com.example.model.Announcement
 import com.example.model.AppNotification
+import com.example.model.AppUpdateConfig
 import com.example.model.FinanceSummary
 import com.example.model.FinanceTransaction
 import com.example.model.MainTab
@@ -101,6 +105,7 @@ import com.example.ui.components.FinanceWaveChart
 import com.example.ui.components.RoleBadgeChip
 import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.theme.LocalBamperColors
+import com.example.util.AppUpdateHelper
 import com.example.util.formatDateTime
 import com.example.util.formatRupiah
 
@@ -116,10 +121,16 @@ fun HomeScreen(
     announcementsState: UiState<List<Announcement>>,
     isBusy: Boolean,
     isProfileBusy: Boolean = false,
+    appUpdateConfig: AppUpdateConfig? = null,
+    isCheckingAppUpdate: Boolean = false,
     onNavigateTab: (MainTab) -> Unit,
     onOpenScanQr: () -> Unit,
     onOpenChangePassword: () -> Unit,
-    onUpdateOwnName: (newName: String, onSuccess: () -> Unit) -> Unit = { _, _ -> },
+    onUpdateOwnProfile: (newName: String, newUsername: String?, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
+    onCheckAppUpdate: () -> Unit = {},
+    onOpenAppUpdateDetails: () -> Unit = {},
+    onOpenDriveUrl: (String) -> Unit = {},
+    onOpenManageAppUpdate: () -> Unit = {},
     onChangeThemeMode: (ThemeMode) -> Unit,
     onCreateAnnouncement: (title: String, body: String, pinned: Boolean, onSuccess: () -> Unit) -> Unit,
     onToggleAnnouncementPinned: (Announcement, Boolean) -> Unit,
@@ -276,6 +287,66 @@ fun HomeScreen(
                             }
                             Button(onClick = onOpenChangePassword) {
                                 Text("Ganti")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // App Update Available Banner (Google Drive)
+            if (AppUpdateHelper.isUpdateAvailable(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, appUpdateConfig) && appUpdateConfig != null) {
+                item(key = "app_update_banner") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenAppUpdateDetails)
+                            .testTag("home_app_update_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Update v${appUpdateConfig.latestVersionName} Tersedia",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = appUpdateConfig.releaseNotes.ifBlank {
+                                        "Unduh APK terbaru resmi melalui Google Drive."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { onOpenDriveUrl(appUpdateConfig.driveUrl) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("banner_download_update_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CloudDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Unduh")
                             }
                         }
                     }
@@ -450,7 +521,7 @@ fun HomeScreen(
                             EmptyStateCard(
                                 icon = Icons.Filled.Campaign,
                                 title = "Belum Ada Pengumuman",
-                                subtitle = "Pengumuman resmi dari Super Admin, Ketua, Sekretaris, Bendahara, atau Bendahara RT akan tampil langsung di sini."
+                                subtitle = "Pengumuman resmi dari Super Admin, Ketua, Wakil Ketua, Sekretaris, Bendahara, atau Bendahara RT akan tampil langsung di sini."
                             )
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -535,7 +606,7 @@ fun HomeScreen(
                     EmptyStateCard(
                         icon = Icons.Filled.EventAvailable,
                         title = "Belum Ada Agenda Rapat",
-                        subtitle = "Agenda yang dibuat oleh Sekretaris atau Ketua akan muncul di sini beserta pengingat otomatis."
+                        subtitle = "Agenda yang dibuat oleh Sekretaris, Wakil Ketua, atau Ketua akan muncul di sini beserta pengingat otomatis."
                     )
                 } else {
                     Surface(
@@ -697,10 +768,20 @@ fun HomeScreen(
         ProfileSettingsSheet(
             profile = profile,
             themeMode = themeMode,
-            isProfileBusy = isProfileBusy,
+            isProfileBusy = isProfileBusy || isBusy,
+            appUpdateConfig = appUpdateConfig,
+            isCheckingAppUpdate = isCheckingAppUpdate,
             onDismiss = { showProfileSheet = false },
             onSelectThemeMode = onChangeThemeMode,
-            onUpdateOwnName = onUpdateOwnName,
+            onUpdateOwnProfile = onUpdateOwnProfile,
+            onCheckAppUpdate = {
+                showProfileSheet = false
+                onCheckAppUpdate()
+            },
+            onOpenManageAppUpdate = {
+                showProfileSheet = false
+                onOpenManageAppUpdate()
+            },
             onOpenChangePassword = {
                 showProfileSheet = false
                 onOpenChangePassword()
@@ -1310,13 +1391,23 @@ private fun ProfileSettingsSheet(
     profile: UserProfile,
     themeMode: ThemeMode,
     isProfileBusy: Boolean,
+    appUpdateConfig: AppUpdateConfig?,
+    isCheckingAppUpdate: Boolean,
     onDismiss: () -> Unit,
     onSelectThemeMode: (ThemeMode) -> Unit,
-    onUpdateOwnName: (String, () -> Unit) -> Unit,
+    onUpdateOwnProfile: (newName: String, newUsername: String?, onSuccess: () -> Unit) -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onOpenManageAppUpdate: () -> Unit,
     onOpenChangePassword: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var showEditNameDialog by remember { mutableStateOf(false) }
+    val isSuperAdmin = profile.parsedRole == UserRole.SUPER_ADMIN
+    val hasNewUpdate = AppUpdateHelper.isUpdateAvailable(
+        currentVersionCode = BuildConfig.VERSION_CODE,
+        currentVersionName = BuildConfig.VERSION_NAME,
+        remote = appUpdateConfig
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1359,7 +1450,7 @@ private fun ProfileSettingsSheet(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Edit,
-                        contentDescription = "Ubah nama profil",
+                        contentDescription = if (isSuperAdmin) "Ubah nama atau username profil" else "Ubah nama profil",
                         tint = MaterialTheme.colorScheme.primary
                     )
                 }
@@ -1399,7 +1490,7 @@ private fun ProfileSettingsSheet(
             ) {
                 Icon(Icons.Filled.Edit, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Ubah Nama Profil")
+                Text(if (isSuperAdmin) "Ubah Nama & Username Profil" else "Ubah Nama Profil")
             }
 
             OutlinedButton(
@@ -1409,6 +1500,43 @@ private fun ProfileSettingsSheet(
                 Icon(Icons.Filled.Key, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Ganti Password Akun")
+            }
+
+            OutlinedButton(
+                onClick = onCheckAppUpdate,
+                enabled = !isCheckingAppUpdate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("check_app_update_button")
+            ) {
+                if (isCheckingAppUpdate) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        isCheckingAppUpdate -> "Memeriksa Pembaruan..."
+                        hasNewUpdate && appUpdateConfig != null -> "Cek Update Aplikasi (Tersedia v${appUpdateConfig.latestVersionName})"
+                        else -> "Cek Update Aplikasi"
+                    }
+                )
+            }
+
+            if (isSuperAdmin) {
+                OutlinedButton(
+                    onClick = onOpenManageAppUpdate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("manage_app_update_profile_button")
+                ) {
+                    Icon(Icons.Filled.CloudDownload, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Atur Link Update (Google Drive)")
+                }
             }
 
             Button(
@@ -1445,7 +1573,7 @@ private fun ProfileSettingsSheet(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "${stringResource(R.string.app_name)} • Versi ${BuildConfig.VERSION_NAME}",
+                            text = "${stringResource(R.string.app_name)} • Versi ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
@@ -1469,8 +1597,8 @@ private fun ProfileSettingsSheet(
             profile = profile,
             isBusy = isProfileBusy,
             onDismiss = { if (!isProfileBusy) showEditNameDialog = false },
-            onSave = { newName ->
-                onUpdateOwnName(newName) {
+            onSave = { newName, newUsername ->
+                onUpdateOwnProfile(newName, newUsername) {
                     showEditNameDialog = false
                 }
             }
@@ -1483,41 +1611,66 @@ private fun EditProfileNameDialog(
     profile: UserProfile,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String) -> Unit
+    onSave: (newName: String, newUsername: String?) -> Unit
 ) {
+    val canEditUsername = profile.parsedRole == UserRole.SUPER_ADMIN
     var fullName by rememberSaveable(profile.id, profile.fullName) { mutableStateOf(profile.fullName) }
+    var usernameInput by rememberSaveable(profile.id, profile.username) { mutableStateOf(profile.username) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("edit_profile_name_dialog"),
-        title = { Text("Ubah Nama Profil") },
+        title = { Text(if (canEditUsername) "Ubah Profil Super Admin" else "Ubah Nama Profil") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Anda dapat mengubah nama tampilan kapan saja. Username akun bersifat tetap dan tidak dapat diubah.",
+                    text = if (canEditUsername) {
+                        "Anda dapat mengubah nama tampilan serta username akun Super Admin ini."
+                    } else {
+                        "Anda dapat mengubah nama tampilan kapan saja. Username akun bersifat tetap dan hanya dapat diubah oleh Super Admin."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedTextField(
-                    value = "@${profile.username}",
-                    onValueChange = {},
-                    enabled = false,
-                    readOnly = true,
-                    singleLine = true,
-                    label = { Text("Username (Tetap)") },
-                    trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = "Username terkunci"
-                        )
-                    },
-                    shape = BamperTextFieldShape,
-                    colors = bamperOutlinedTextFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("locked_username_field")
-                )
+                if (canEditUsername) {
+                    OutlinedTextField(
+                        value = usernameInput,
+                        onValueChange = {
+                            if (it.length <= 32) {
+                                usernameInput = it.lowercase()
+                                localError = null
+                            }
+                        },
+                        singleLine = true,
+                        label = { Text("Username (Khusus Super Admin)") },
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("super_admin_own_username_input")
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = "@${profile.username}",
+                        onValueChange = {},
+                        enabled = false,
+                        readOnly = true,
+                        singleLine = true,
+                        label = { Text("Username (Tetap)") },
+                        trailingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Username terkunci"
+                            )
+                        },
+                        shape = BamperTextFieldShape,
+                        colors = bamperOutlinedTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("locked_username_field")
+                    )
+                }
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = {
@@ -1547,10 +1700,13 @@ private fun EditProfileNameDialog(
             Button(
                 onClick = {
                     val clean = fullName.trim()
-                    if (clean.length !in 2..80) {
-                        localError = "Nama lengkap harus 2 sampai 80 karakter."
-                    } else {
-                        onSave(clean)
+                    val cleanUsername = AuthRepository.normalizeUsername(usernameInput)
+                    when {
+                        canEditUsername && !AuthRepository.isValidUsername(cleanUsername) ->
+                            localError = "Username minimal 3 karakter (huruf kecil, angka, '.', '_', '-')."
+                        clean.length !in 2..80 ->
+                            localError = "Nama lengkap harus 2 sampai 80 karakter."
+                        else -> onSave(clean, if (canEditUsername) cleanUsername else null)
                     }
                 },
                 enabled = !isBusy,
@@ -1558,7 +1714,7 @@ private fun EditProfileNameDialog(
                     .minimumInteractiveComponentSize()
                     .testTag("save_profile_name_button")
             ) {
-                Text(if (isBusy) "Menyimpan..." else "Simpan Nama")
+                Text(if (isBusy) "Menyimpan..." else "Simpan")
             }
         },
         dismissButton = {

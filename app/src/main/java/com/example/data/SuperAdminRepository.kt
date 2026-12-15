@@ -1,12 +1,15 @@
 package com.example.data
 
+import com.example.model.AppUpdateConfig
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
+import com.example.model.NotificationCategory
 import com.example.model.PasswordResetRequest
 import com.example.model.ResetRequestStatus
 import com.example.model.TransactionType
 import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.util.AppUpdateHelper
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
@@ -14,6 +17,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -34,7 +38,12 @@ data class DatabaseCleanupResult(
     val deletedNotificationsCount: Int,
     val deletedResetRequestsCount: Int,
     val deletedAuditLogsCount: Int,
-    val preservedSuperAdminsCount: Int
+    val preservedSuperAdminsCount: Int,
+    val remainingUsersCount: Int = preservedSuperAdminsCount,
+    val remainingUsernamesCount: Int = 1,
+    val preservedAdminUsername: String = "",
+    val preservedAdminAuthEmail: String = "",
+    val preservedAdminUid: String = ""
 ) {
     val totalDeletedDocuments: Int
         get() = deletedUsersCount +
@@ -110,8 +119,134 @@ class SuperAdminRepository(
                 throw error
             }
 
-    suspend fun updateUserRoleAndStatus(
+    fun observeAppUpdateConfig(): Flow<AppUpdateConfig?> =
+        db.collection("system_meta").document("app_update")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(AppUpdateConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                if (auth.currentUser != null) {
+                    handleFirestoreError(fsError ?: error, OperationType.GET, "system_meta/app_update")
+                }
+                emit(null)
+            }
+
+    suspend fun fetchAppUpdateConfigFromServer(): Result<AppUpdateConfig?> {
+        val path = "system_meta/app_update"
+        return try {
+            val snap = try {
+                db.collection("system_meta").document("app_update").get(Source.SERVER).await()
+            } catch (_: Exception) {
+                db.collection("system_meta").document("app_update").get().await()
+            }
+            val config = if (snap.exists()) {
+                snap.toObject(AppUpdateConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            Result.success(config)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishAppUpdateConfig(
+        latestVersionCode: Long,
+        latestVersionName: String,
+        driveUrl: String,
+        releaseNotes: String,
+        notifyMembers: Boolean,
+        actor: UserProfile
+    ): Result<Unit> {
+        val path = "system_meta/app_update"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang dapat mempublikasikan pembaruan aplikasi."
+            }
+            require(latestVersionCode in 1L..999999L) {
+                "Kode versi harus antara 1 sampai 999999."
+            }
+            val cleanVersionName = latestVersionName.trim()
+            require(cleanVersionName.length in 1..32) {
+                "Nama versi harus 1 sampai 32 karakter (contoh: 1.1.0)."
+            }
+            val cleanUrl = driveUrl.trim()
+            require(AppUpdateHelper.isValidUpdateUrl(cleanUrl)) {
+                "Tautan Google Drive tidak valid. Awali dengan https:// atau http://."
+            }
+            val cleanNotes = releaseNotes.trim().take(500)
+            val safeActorName = actor.fullName.trim().take(80).let {
+                if (it.length >= 2) it else "Super Admin"
+            }
+
+            val batch = db.batch()
+            batch.set(
+                db.collection("system_meta").document("app_update"),
+                mapOf(
+                    "latestVersionCode" to latestVersionCode,
+                    "latestVersionName" to cleanVersionName,
+                    "driveUrl" to cleanUrl,
+                    "releaseNotes" to cleanNotes,
+                    "updatedByUid" to adminUid,
+                    "updatedByName" to safeActorName,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (notifyMembers) {
+                val notifBody = buildString {
+                    append("Versi terbaru BAMPER Connect $cleanVersionName (Build $latestVersionCode) tersedia di Google Drive.")
+                    if (cleanNotes.isNotBlank()) {
+                        append(" Catatan: $cleanNotes")
+                    }
+                }.take(500)
+                batch.set(
+                    db.collection("notifications").document(),
+                    mapOf(
+                        "title" to "Pembaruan Aplikasi v$cleanVersionName Tersedia".take(120),
+                        "body" to notifBody,
+                        "category" to NotificationCategory.SYSTEM.name,
+                        "referenceId" to "app_update",
+                        "createdByUid" to adminUid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                db.collection("audit_logs").document(),
+                mapOf(
+                    "actorUid" to adminUid,
+                    "actorName" to safeActorName,
+                    "actorRole" to actor.role,
+                    "action" to "PUBLISH_APP_UPDATE",
+                    "targetSummary" to "Publikasi update v$cleanVersionName (code=$latestVersionCode) via Google Drive".take(240),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserAccountByAdmin(
         targetUser: UserProfile,
+        rawNewUsername: String,
+        newFullName: String? = null,
         newRole: UserRole,
         active: Boolean,
         requirePasswordChange: Boolean,
@@ -122,35 +257,121 @@ class SuperAdminRepository(
             val adminUid = auth.currentUser?.uid
                 ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
             require(actor.parsedRole == UserRole.SUPER_ADMIN) {
-                "Hanya Super Admin yang dapat mengubah jabatan atau status akun."
+                "Hanya Super Admin yang dapat mengubah data akun atau username."
             }
-            if (targetUser.id == adminUid && !active) {
-                return Result.failure(IllegalStateException("Tidak dapat menonaktifkan akun sendiri."))
+            val oldUsername = AuthRepository.normalizeUsername(targetUser.username)
+            val newUsername = AuthRepository.normalizeUsername(rawNewUsername)
+            require(AuthRepository.isValidUsername(newUsername)) {
+                "Username minimal 3 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung)."
+            }
+            val cleanFullName = (newFullName ?: targetUser.fullName).trim()
+            require(cleanFullName.length in 2..80) {
+                "Nama lengkap harus 2 sampai 80 karakter."
+            }
+            if (targetUser.id == adminUid) {
+                if (!active) {
+                    return Result.failure(IllegalStateException("Tidak dapat menonaktifkan akun sendiri."))
+                }
+                if (newRole != UserRole.SUPER_ADMIN) {
+                    return Result.failure(IllegalStateException("Tidak dapat menurunkan jabatan Super Admin milik sendiri."))
+                }
+            }
+
+            val usernameChanged = newUsername != oldUsername
+            val oldUsernameRef = if (AuthRepository.isValidUsername(oldUsername)) {
+                db.collection("usernames").document(oldUsername)
+            } else {
+                null
+            }
+            val oldUsernameSnap = oldUsernameRef?.let { ref ->
+                try {
+                    ref.get(Source.SERVER).await()
+                } catch (_: Exception) {
+                    ref.get().await()
+                }
+            }
+            val preservedAuthEmail = oldUsernameSnap?.getString("authEmail")?.takeIf { it.isNotBlank() }
+                ?: AuthRepository.usernameToEmail(oldUsername.ifBlank { newUsername })
+
+            if (usernameChanged) {
+                val targetUsernameRef = db.collection("usernames").document(newUsername)
+                val existingTargetSnap = try {
+                    targetUsernameRef.get(Source.SERVER).await()
+                } catch (_: Exception) {
+                    targetUsernameRef.get().await()
+                }
+                if (existingTargetSnap.exists()) {
+                    val ownerUid = existingTargetSnap.getString("uid").orEmpty()
+                    if (ownerUid != targetUser.id) {
+                        return Result.failure(IllegalStateException("Username @$newUsername sudah digunakan oleh akun lain."))
+                    }
+                }
+            }
+
+            val safeActorName = actor.fullName.trim().take(80).let {
+                if (it.length >= 2) it else "Super Admin"
             }
 
             val batch = db.batch()
             batch.update(
                 db.collection("users").document(targetUser.id),
                 mapOf(
+                    "username" to newUsername,
+                    "fullName" to cleanFullName,
                     "role" to newRole.name,
                     "active" to active,
                     "mustChangePassword" to requirePasswordChange,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            batch.update(
-                db.collection("usernames").document(targetUser.username),
-                mapOf("active" to active)
-            )
-            val logRef = db.collection("audit_logs").document()
+
+            if (usernameChanged) {
+                batch.set(
+                    db.collection("usernames").document(newUsername),
+                    mapOf(
+                        "uid" to targetUser.id,
+                        "authEmail" to preservedAuthEmail,
+                        "active" to active,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (oldUsernameRef != null && oldUsernameSnap?.exists() == true) {
+                    batch.delete(oldUsernameRef)
+                }
+            } else if (oldUsernameRef != null) {
+                if (oldUsernameSnap?.exists() == true) {
+                    batch.update(oldUsernameRef, mapOf("active" to active))
+                } else {
+                    batch.set(
+                        oldUsernameRef,
+                        mapOf(
+                            "uid" to targetUser.id,
+                            "authEmail" to preservedAuthEmail,
+                            "active" to active,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+
+            val logAction = if (usernameChanged) "CHANGE_USERNAME" else "CHANGE_ROLE"
+            val summaryText = buildString {
+                if (usernameChanged) {
+                    append("Ubah username @$oldUsername -> @$newUsername")
+                } else {
+                    append("Update @$newUsername")
+                }
+                append(": role=${newRole.labelId}, aktif=$active, wajibGantiPass=$requirePasswordChange")
+            }.take(240)
+
             batch.set(
-                logRef,
+                db.collection("audit_logs").document(),
                 mapOf(
                     "actorUid" to adminUid,
-                    "actorName" to actor.fullName,
+                    "actorName" to safeActorName,
                     "actorRole" to actor.role,
-                    "action" to "CHANGE_ROLE",
-                    "targetSummary" to "Update @${targetUser.username}: role=${newRole.labelId}, aktif=$active, wajibGantiPass=$requirePasswordChange".take(240),
+                    "action" to logAction,
+                    "targetSummary" to summaryText,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -483,49 +704,82 @@ class SuperAdminRepository(
     ): Result<DatabaseCleanupResult> {
         var currentPath = "users"
         return try {
-            val adminUid = auth.currentUser?.uid
+            val currentAuthUser = auth.currentUser
                 ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            val adminUid = currentAuthUser.uid
             require(actor.parsedRole == UserRole.SUPER_ADMIN) {
                 "Hanya Super Admin yang berhak membersihkan seluruh database."
             }
 
-            // 1. Read users first to strictly isolate Super Admin accounts and their usernames
-            onProgress("Memetakan akun Super Admin yang dipertahankan...")
+            // 1. Read users and usernames directly from server; isolate ONLY the active logged-in Super Admin
+            onProgress("Memetakan akun Super Admin aktif dari server...")
             currentPath = "users"
-            val usersSnap = db.collection("users").get().await()
-            val superAdminDocs = usersSnap.documents.filter { doc ->
-                doc.getString("role") == UserRole.SUPER_ADMIN.name || doc.id == adminUid
-            }
-            val protectedUsernames = superAdminDocs
-                .mapNotNull { doc ->
-                    doc.getString("username")
-                        ?.trim()
-                        ?.lowercase(Locale.ROOT)
-                        ?.takeIf { it.isNotEmpty() }
-                }
-                .toSet()
+            val usersSnap = db.collection("users").get(Source.SERVER).await()
+            val activeAdminDoc = usersSnap.documents.firstOrNull { it.id == adminUid }
+                ?: return Result.failure(IllegalStateException("Profil Super Admin aktif tidak ditemukan di server."))
 
-            val nonSuperAdminDocs = usersSnap.documents.filter { doc ->
-                doc.getString("role") != UserRole.SUPER_ADMIN.name && doc.id != adminUid
+            val protectedUsername = AuthRepository.normalizeUsername(
+                activeAdminDoc.getString("username") ?: actor.username
+            )
+            require(AuthRepository.isValidUsername(protectedUsername)) {
+                "Username Super Admin aktif tidak valid."
             }
-            val usernamesToDelete = nonSuperAdminDocs
-                .mapNotNull { doc ->
-                    doc.getString("username")
-                        ?.trim()
-                        ?.lowercase(Locale.ROOT)
-                        ?.takeIf { uname ->
-                            AuthRepository.isValidUsername(uname) && uname !in protectedUsernames
-                        }
-                }
-                .distinct()
+
+            val docsToDelete = usersSnap.documents.filter { it.id != adminUid }
+
+            currentPath = "usernames"
+            val allUsernamesSnap = db.collection("usernames").get(Source.SERVER).await()
+            val usernameDocsToDelete = allUsernamesSnap.documents.filter { it.id != protectedUsername }
+            val protectedUsernameSnap = allUsernamesSnap.documents.firstOrNull { it.id == protectedUsername }
+            val resolvedAdminEmail = currentAuthUser.email?.takeIf { it.isNotBlank() }
+                ?: protectedUsernameSnap?.getString("authEmail")?.takeIf { it.isNotBlank() }
+                ?: AuthRepository.usernameToEmail(protectedUsername)
+
+            // Ensure protected Super Admin's username mapping & bootstrap lock point cleanly to this active UID
+            if (protectedUsernameSnap == null) {
+                currentPath = "usernames/$protectedUsername"
+                db.collection("usernames").document(protectedUsername).set(
+                    mapOf(
+                        "uid" to adminUid,
+                        "authEmail" to resolvedAdminEmail,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else if (protectedUsernameSnap.getString("uid") != adminUid ||
+                protectedUsernameSnap.getBoolean("active") != true ||
+                protectedUsernameSnap.getString("authEmail").isNullOrBlank()
+            ) {
+                currentPath = "usernames/$protectedUsername"
+                db.collection("usernames").document(protectedUsername).update(
+                    mapOf(
+                        "uid" to adminUid,
+                        "authEmail" to resolvedAdminEmail,
+                        "active" to true
+                    )
+                ).await()
+            }
+
+            currentPath = "system_meta/bootstrap"
+            val bootstrapRef = db.collection("system_meta").document("bootstrap")
+            val bootstrapSnap = bootstrapRef.get(Source.SERVER).await()
+            if (bootstrapSnap.exists() && bootstrapSnap.getString("superAdminUid") != adminUid) {
+                bootstrapRef.update(
+                    mapOf(
+                        "initialized" to true,
+                        "superAdminUid" to adminUid,
+                        "initializedAt" to (bootstrapSnap.getTimestamp("initializedAt") ?: FieldValue.serverTimestamp())
+                    )
+                ).await()
+            }
 
             // 2. Delete agenda attendances subcollections BEFORE deleting parent agendas
             onProgress("Menghapus agenda rapat dan daftar presensi...")
             currentPath = "agendas"
-            val agendasSnap = db.collection("agendas").get().await()
+            val agendasSnap = db.collection("agendas").get(Source.SERVER).await()
             var deletedAttendancesCount = 0
             for (agendaDoc in agendasSnap.documents) {
-                val attSnap = agendaDoc.reference.collection("attendances").get().await()
+                val attSnap = agendaDoc.reference.collection("attendances").get(Source.SERVER).await()
                 if (!attSnap.isEmpty) {
                     commitDeletesInChunks(attSnap.documents.map { it.reference })
                     deletedAttendancesCount += attSnap.size()
@@ -537,10 +791,10 @@ class SuperAdminRepository(
             // 3. Delete poll votes subcollections BEFORE deleting parent polls
             onProgress("Menghapus polling dan seluruh suara pemilih...")
             currentPath = "polls"
-            val pollsSnap = db.collection("polls").get().await()
+            val pollsSnap = db.collection("polls").get(Source.SERVER).await()
             var deletedVotesCount = 0
             for (pollDoc in pollsSnap.documents) {
-                val votesSnap = pollDoc.reference.collection("votes").get().await()
+                val votesSnap = pollDoc.reference.collection("votes").get(Source.SERVER).await()
                 if (!votesSnap.isEmpty) {
                     commitDeletesInChunks(votesSnap.documents.map { it.reference })
                     deletedVotesCount += votesSnap.size()
@@ -552,7 +806,7 @@ class SuperAdminRepository(
             // 4. Delete all finance transactions and reset finance_summary/overview to zero
             onProgress("Menghapus transaksi kas dan mereset saldo ke Rp 0...")
             currentPath = "transactions"
-            val txSnap = db.collection("transactions").get().await()
+            val txSnap = db.collection("transactions").get(Source.SERVER).await()
             commitDeletesInChunks(txSnap.documents.map { it.reference })
             val deletedTransactionsCount = txSnap.size()
 
@@ -575,42 +829,46 @@ class SuperAdminRepository(
             // 5. Delete announcements, notifications, and password reset requests
             onProgress("Menghapus pengumuman, notifikasi, dan permintaan reset...")
             currentPath = "announcements"
-            val annSnap = db.collection("announcements").get().await()
+            val annSnap = db.collection("announcements").get(Source.SERVER).await()
             commitDeletesInChunks(annSnap.documents.map { it.reference })
             val deletedAnnouncementsCount = annSnap.size()
 
             currentPath = "notifications"
-            val notifSnap = db.collection("notifications").get().await()
+            val notifSnap = db.collection("notifications").get(Source.SERVER).await()
             commitDeletesInChunks(notifSnap.documents.map { it.reference })
             val deletedNotificationsCount = notifSnap.size()
 
             currentPath = "password_reset_requests"
-            val resetSnap = db.collection("password_reset_requests").get().await()
+            val resetSnap = db.collection("password_reset_requests").get(Source.SERVER).await()
             commitDeletesInChunks(resetSnap.documents.map { it.reference })
             val deletedResetRequestsCount = resetSnap.size()
 
-            // 6. Delete non-Super Admin username mappings and user profiles
-            onProgress("Menghapus akun anggota (menyisakan Super Admin)...")
+            // 6. Delete ALL other username mappings (including orphans) and ALL other user profiles
+            onProgress("Menghapus seluruh akun lain & pemetaan username yatim...")
             currentPath = "usernames"
-            val usernameRefs = usernamesToDelete.map { uname ->
-                db.collection("usernames").document(uname)
-            }
-            commitDeletesInChunks(usernameRefs)
+            commitDeletesInChunks(usernameDocsToDelete.map { it.reference })
 
             currentPath = "users"
-            commitDeletesInChunks(nonSuperAdminDocs.map { it.reference })
+            commitDeletesInChunks(docsToDelete.map { it.reference })
 
             // 7. Delete all audit_logs LAST and do not write a new audit log entry
             onProgress("Menghapus seluruh riwayat audit log...")
             currentPath = "audit_logs"
-            val auditSnap = db.collection("audit_logs").get().await()
+            val auditSnap = db.collection("audit_logs").get(Source.SERVER).await()
             commitDeletesInChunks(auditSnap.documents.map { it.reference })
             val deletedAuditLogsCount = auditSnap.size()
 
+            // 8. Re-verify from server that ONLY the logged-in Super Admin & its mapping remain
+            onProgress("Memverifikasi sisa akun di server Firestore...")
+            currentPath = "users"
+            val remainingUsersSnap = db.collection("users").get(Source.SERVER).await()
+            currentPath = "usernames"
+            val remainingUsernamesSnap = db.collection("usernames").get(Source.SERVER).await()
+
             Result.success(
                 DatabaseCleanupResult(
-                    deletedUsersCount = nonSuperAdminDocs.size,
-                    deletedUsernamesCount = usernameRefs.size,
+                    deletedUsersCount = docsToDelete.size,
+                    deletedUsernamesCount = usernameDocsToDelete.size,
                     deletedAgendasCount = deletedAgendasCount,
                     deletedAttendancesCount = deletedAttendancesCount,
                     deletedPollsCount = deletedPollsCount,
@@ -620,7 +878,12 @@ class SuperAdminRepository(
                     deletedNotificationsCount = deletedNotificationsCount,
                     deletedResetRequestsCount = deletedResetRequestsCount,
                     deletedAuditLogsCount = deletedAuditLogsCount,
-                    preservedSuperAdminsCount = superAdminDocs.size.coerceAtLeast(1)
+                    preservedSuperAdminsCount = remainingUsersSnap.size().coerceAtLeast(1),
+                    remainingUsersCount = remainingUsersSnap.size(),
+                    remainingUsernamesCount = remainingUsernamesSnap.size(),
+                    preservedAdminUsername = protectedUsername,
+                    preservedAdminAuthEmail = resolvedAdminEmail,
+                    preservedAdminUid = adminUid
                 )
             )
         } catch (e: CancellationException) {

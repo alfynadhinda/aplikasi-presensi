@@ -49,7 +49,7 @@ service cloud.firestore {
     }
 
     function isAgendaManager() {
-      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS'];
+      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'WAKIL_KETUA', 'SEKRETARIS'];
     }
 
     function isFinanceRecorder() {
@@ -61,7 +61,7 @@ service cloud.firestore {
     }
 
     function isAnnouncementManager() {
-      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT'];
+      return isActiveUser() && currentRole() in ['SUPER_ADMIN', 'KETUA', 'WAKIL_KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT'];
     }
 
     function isBootstrapped() {
@@ -70,7 +70,7 @@ service cloud.firestore {
 
     // --- Schema Validation Helpers ---
     function isValidRole(role) {
-      return role in ['SUPER_ADMIN', 'KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT', 'ANGGOTA'];
+      return role in ['SUPER_ADMIN', 'KETUA', 'WAKIL_KETUA', 'SEKRETARIS', 'BENDAHARA', 'BENDAHARA_RT', 'ANGGOTA'];
     }
 
     function isValidUsernameStr(u) {
@@ -83,6 +83,18 @@ service cloud.firestore {
              data.initialized is bool && data.initialized == true &&
              data.superAdminUid is string && data.superAdminUid.size() >= 1 && data.superAdminUid.size() <= 128 &&
              data.initializedAt is timestamp && data.initializedAt <= request.time;
+    }
+
+    function isValidAppUpdate(data) {
+      return data.keys().hasAll(['latestVersionCode', 'latestVersionName', 'driveUrl', 'releaseNotes', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
+             data.keys().hasOnly(['latestVersionCode', 'latestVersionName', 'driveUrl', 'releaseNotes', 'updatedByUid', 'updatedByName', 'updatedAt']) &&
+             data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 999999 &&
+             data.latestVersionName is string && data.latestVersionName.size() >= 1 && data.latestVersionName.size() <= 32 &&
+             data.driveUrl is string && data.driveUrl.size() >= 10 && data.driveUrl.size() <= 500 && data.driveUrl.matches('^https?://.*') &&
+             data.releaseNotes is string && data.releaseNotes.size() <= 500 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
+             data.updatedByName is string && data.updatedByName.size() >= 2 && data.updatedByName.size() <= 80 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidUser(data) {
@@ -243,16 +255,29 @@ service cloud.firestore {
 
     // --- Collection Rules ---
 
-    // 1. System Bootstrap Lock
+    // 1. System Bootstrap Lock & App Update Config
     match /system_meta/{docId} {
-      allow get: if docId == 'bootstrap';
+      allow get: if docId == 'bootstrap' || (docId == 'app_update' && isActiveUser());
       allow list: if false;
-      allow create: if isSignedIn() &&
+      allow create: if (isSignedIn() &&
                        docId == 'bootstrap' &&
                        !isBootstrapped() &&
                        isValidBootstrap(incoming()) &&
-                       incoming().superAdminUid == request.auth.uid;
-      allow update, delete: if false;
+                       incoming().superAdminUid == request.auth.uid) ||
+                      (docId == 'app_update' &&
+                       isSuperAdmin() &&
+                       isValidAppUpdate(incoming()) &&
+                       incoming().updatedByUid == request.auth.uid);
+      allow update: if (docId == 'bootstrap' &&
+                       isSuperAdmin() &&
+                       isValidBootstrap(incoming()) &&
+                       incoming().superAdminUid == request.auth.uid &&
+                       incoming().initializedAt == existing().initializedAt) ||
+                      (docId == 'app_update' &&
+                       isSuperAdmin() &&
+                       isValidAppUpdate(incoming()) &&
+                       incoming().updatedByUid == request.auth.uid);
+      allow delete: if docId == 'app_update' && isSuperAdmin();
     }
 
     // 2. Users & Roles
@@ -273,14 +298,14 @@ service cloud.firestore {
       );
 
       allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().username == existing().username && (
-        // Super Admin full profile/role management
+                       incoming().createdAt == existing().createdAt && (
+        // Super Admin full profile/role/username management
         (isSuperAdmin() &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'mustChangePassword', 'active', 'updatedAt'])) ||
-        // Self-update: only name or clearing mustChangePassword after changing password
+         incoming().diff(existing()).affectedKeys().hasOnly(['username', 'fullName', 'role', 'mustChangePassword', 'active', 'updatedAt'])) ||
+        // Self-update: username stays locked; only name or clearing mustChangePassword
         (request.auth.uid == userId &&
          existing().active == true &&
+         incoming().username == existing().username &&
          incoming().role == existing().role &&
          incoming().active == existing().active &&
          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'mustChangePassword', 'updatedAt']))
@@ -289,14 +314,13 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidId(userId) &&
                        isSuperAdmin() &&
-                       request.auth.uid != userId &&
-                       existing().role != 'SUPER_ADMIN';
+                       request.auth.uid != userId;
     }
 
     // 3. Username Uniqueness Mapping
     match /usernames/{username} {
       allow get: if isValidUsernameStr(username);
-      allow list: if false;
+      allow list: if isSignedIn() && isSuperAdmin();
       allow create: if isSignedIn() && isValidUsernameStr(username) && isValidUsernameDoc(incoming()) &&
                        (isSuperAdmin() || (!isBootstrapped() && incoming().uid == request.auth.uid));
       allow update: if isSignedIn() && isValidUsernameStr(username) && isSuperAdmin() &&

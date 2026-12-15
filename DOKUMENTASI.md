@@ -15,10 +15,11 @@ Panduan resmi pengoperasian aplikasi **Bamper Connect** untuk pengurus dan anggo
 4. [Panduan Lengkap Per Role & Ilustrasi Layar](#4-panduan-lengkap-per-role--ilustrasi-layar)
    - [4.1 Super Admin (`SUPER_ADMIN`)](#41-super-admin-super_admin)
    - [4.2 Ketua (`KETUA`)](#42-ketua-ketua)
-   - [4.3 Sekretaris (`SEKRETARIS`)](#43-sekretaris-sekretaris)
-   - [4.4 Bendahara (`BENDAHARA`)](#44-bendahara-bendahara)
-   - [4.5 Bendahara RT (`BENDAHARA_RT`)](#45-bendahara-rt-bendahara_rt)
-   - [4.6 Anggota (`ANGGOTA`)](#46-anggota-anggota)
+   - [4.3 Wakil Ketua (`WAKIL_KETUA`)](#43-wakil-ketua-wakil_ketua)
+   - [4.4 Sekretaris (`SEKRETARIS`)](#44-sekretaris-sekretaris)
+   - [4.5 Bendahara (`BENDAHARA`)](#45-bendahara-bendahara)
+   - [4.6 Bendahara RT (`BENDAHARA_RT`)](#46-bendahara-rt-bendahara_rt)
+   - [4.7 Anggota (`ANGGOTA`)](#47-anggota-anggota)
 5. [Penanganan Kendala Umum (Troubleshooting)](#5-penanganan-kendala-umum-troubleshooting)
 
 ---
@@ -32,9 +33,9 @@ Di bagian bawah layar utama tersedia bilah navigasi **Capsule Dock** dengan 5 me
 
 | Tombol Dock | Nama Tab | Fungsi Utama |
 | :---: | :--- | :--- |
-| 🏠 | **Beranda** | Ringkasan akun, akses cepat sesuai peran, pengumuman, ringkasan kas, agenda aktif, dan polling terbaru. |
+| 🏠 | **Beranda** | Ringkasan akun, banner pembaruan aplikasi (bila ada versi baru), akses cepat sesuai peran, pengumuman, ringkasan kas, agenda aktif, dan polling terbaru. |
 | 💳 | **Kas** | Halaman **Transparansi Kas** lengkap dengan grafik arus kas, filter bulan/jenis, riwayat transaksi, dan ekspor laporan. |
-| 📷 | **Scan QR** *(Tengah)* | Tombol bulat emas untuk memindai kode QR presensi rapat menggunakan kamera *(tersedia untuk Ketua, Sekretaris, Bendahara, Bendahara RT, dan Anggota)*. |
+| 📷 | **Scan QR** *(Tengah)* | Tombol bulat emas untuk memindai kode QR presensi rapat menggunakan kamera *(tersedia untuk Ketua, Wakil Ketua, Sekretaris, Bendahara, Bendahara RT, dan Anggota)*. |
 | 🗳️ | **Polling** | Halaman **Polling Terbuka** untuk memberikan suara, mengubah jawaban saat terbuka, memberi komentar, dan melihat daftar pemilih. |
 | 📅 | **Kelola** | Halaman **Agenda & Presensi**. Khusus `SUPER_ADMIN`, tersedia sub-tab tambahan **Kelola Akun** dan **Audit Log**. |
 
@@ -46,50 +47,53 @@ Di bagian bawah layar utama tersedia bilah navigasi **Capsule Dock** dengan 5 me
 
 Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverifikasi oleh aturan keamanan Cloud Firestore:
 
-| Kategori & Fitur | `SUPER_ADMIN` | `KETUA` | `SEKRETARIS` | `BENDAHARA` | `BENDAHARA_RT` | `ANGGOTA` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Autentikasi & Profil** | | | | | | |
-| Masuk dengan Username & Password | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Inisialisasi Awal (*First-Run Bootstrap*) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Kirim Permintaan *Lupa Password?* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Ubah Nama Tampilan Profil Sendiri | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Ubah Username Sendiri | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci |
-| Ubah Password Akun Sendiri | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Atur Tema (*Otomatis / Gelap / Terang*) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Pengumuman & Notifikasi** | | | | | | |
-| Membaca Pengumuman & Detailnya | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Membuat Pengumuman Baru | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Sematkan (*Pin*) Pengumuman | ✅ | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | ❌ |
-| Hapus Pengumuman | ✅ *(Semua)* | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | ❌ |
-| Klik Notifikasi Langsung ke Halaman Detail | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Hapus Notifikasi Permanen dari Server | ✅ | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* |
-| **Agenda Rapat & Presensi** | | | | | | |
-| Melihat Jadwal Agenda & Ekspor Rekap PDF/CSV | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Membuat Agenda Rapat Baru | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Tampilkan, Aktif/Nonaktifkan & Regenerasi QR | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Edit Manual Status Hadir Anggota (`Hadir/Izin/Tidak Hadir`) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Hapus Agenda Rapat | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Scan QR Presensi & Masuk Daftar Hadir | ❌ *(Dikecualikan)* | ✅ | ✅ | ✅ | ✅ | ✅ |
-| **Transparansi Keuangan Kas** | | | | | | |
-| Melihat Saldo, Grafik Tren & Riwayat Kas | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Ekspor Laporan Kas (PDF Berkop & CSV) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Catat Transaksi Kas Baru (Masuk / Keluar) | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ |
-| Edit & Hapus Transaksi Kas | ✅ | ❌ | ❌ | ✅ | ❌ | ❌ |
-| **Polling Terbuka** | | | | | | |
-| Buat Polling (2–8 Opsi) & Buka/Tutup Polling | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Isi Suara & Komentar pada Polling Terbuka | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Ubah Jawaban & Komentar Sendiri *(Saat Terbuka)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Lihat Daftar Pemilih & Komentar Secara Terbuka | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Hapus Suara/Komentar Pemilih Individual | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Hapus Polling Secara Keseluruhan | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Administrasi Super Admin** | | | | | | |
-| Buat Akun Baru, Ubah Role & Aktif/Nonaktif Akun | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Unduh Daftar Anggota (PDF/CSV), Template CSV & Impor CSV | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Reset Password Sementara Akun Langsung di Aplikasi | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Proses Permintaan *Lupa Password?* Masuk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Hapus Akun Anggota | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Lihat, Filter, Ekspor PDF & Hapus Audit Log | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Bersihkan Database Menyeluruh (Sisakan Super Admin) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Kategori & Fitur | `SUPER_ADMIN` | `KETUA` | `WAKIL_KETUA` | `SEKRETARIS` | `BENDAHARA` | `BENDAHARA_RT` | `ANGGOTA` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Autentikasi, Profil & Pembaruan** | | | | | | | |
+| Masuk dengan Username & Password | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Inisialisasi Awal (*First-Run Bootstrap*) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Kirim Permintaan *Lupa Password?* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ubah Nama Tampilan Profil Sendiri | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ubah Username Sendiri | ✅ | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci | 🔒 Terkunci |
+| Ubah Password Akun Sendiri | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Atur Tema (*Otomatis / Gelap / Terang*) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Cek Update Aplikasi (Banner & Pengaturan Profil) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Pengumuman & Notifikasi** | | | | | | | |
+| Membaca Pengumuman & Detailnya | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Membuat Pengumuman Baru | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Sematkan (*Pin*) Pengumuman | ✅ | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | ❌ |
+| Hapus Pengumuman | ✅ *(Semua)* | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | Pengumuman Sendiri | ❌ |
+| Klik Notifikasi Langsung ke Halaman Detail | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Hapus Notifikasi Permanen dari Server | ✅ | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* | ❌ *(Sembunyi Lokal)* |
+| **Agenda Rapat & Presensi** | | | | | | | |
+| Melihat Jadwal Agenda & Ekspor Rekap PDF/CSV | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Membuat Agenda Rapat Baru | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Tampilkan, Aktif/Nonaktifkan & Regenerasi QR | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Edit Manual Status Hadir Anggota (`Hadir/Izin/Tidak Hadir`) | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Hapus Agenda Rapat | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Scan QR Presensi & Masuk Daftar Hadir | ❌ *(Dikecualikan)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| **Transparansi Keuangan Kas** | | | | | | | |
+| Melihat Saldo, Grafik Tren & Riwayat Kas | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ekspor Laporan Kas (PDF Berkop & CSV) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Catat Transaksi Kas Baru (Masuk / Keluar) | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ | ❌ |
+| Edit & Hapus Transaksi Kas | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| **Polling Terbuka** | | | | | | | |
+| Buat Polling (2–8 Opsi) & Buka/Tutup Polling | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
+| Isi Suara & Komentar pada Polling Terbuka | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ubah Jawaban & Komentar Sendiri *(Saat Terbuka)* | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Lihat Daftar Pemilih & Komentar Secara Terbuka | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Hapus Suara/Komentar Pemilih Individual | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Hapus Polling Secara Keseluruhan | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| **Administrasi Super Admin** | | | | | | | |
+| Buat Akun Baru, Ubah Role & Aktif/Nonaktif Akun | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Ubah Username Akun Anggota & Sendiri | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Atur Versi Terbaru & Tautan Update Google Drive | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Unduh Daftar Anggota (PDF/CSV), Template CSV & Impor CSV | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Reset Password Sementara Akun Langsung di Aplikasi | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Proses Permintaan *Lupa Password?* Masuk | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Hapus Akun Anggota | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Lihat, Filter, Ekspor PDF & Hapus Audit Log | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Bersihkan Database Menyeluruh (Sisakan Super Admin) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ---
 
@@ -100,17 +104,19 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 2. **Wajib Ganti Password Awal:** Jika akun baru dibuat oleh Super Admin atau baru saja di-reset dengan *password sementara*, dialog **Ganti Password Baru** akan muncul secara otomatis setelah login. Buat password baru minimal 6 karakter sebelum melanjutkan.
 3. **Lupa Password?:** Jika lupa kata sandi sebelum login, ketuk **Lupa Password?** pada layar masuk, isi username, nama lengkap, dan catatan/kontak, lalu kirim. Permintaan akan masuk langsung ke antrean **Kelola Akun** milik Super Admin.
 
-### B. Beranda & Notifikasi Interaktif
+### B. Beranda, Banner Pembaruan & Notifikasi Interaktif
 1. Di bagian atas **Beranda**, pengguna melihat nama tampilan, badge peran, ikon **Lonceng Notifikasi** (dengan badge jumlah notifikasi baru), dan ikon **Pengaturan Profil**.
-2. Mengetuk ikon **Lonceng** membuka daftar notifikasi organisasi.
-3. **Klik Langsung ke Tujuan:** Mengetuk salah satu notifikasi (atau mengetuk notifikasi sistem di bar status Android) akan otomatis mengarahkan aplikasi ke halaman terkait dan membuka detailnya (detail Pengumuman, detail Agenda, detail Transaksi Kas, atau rincian Pemilih Polling).
+2. Jika `SUPER_ADMIN` telah merilis versi aplikasi yang lebih baru, muncul **Banner Update Aplikasi** otomatis di Beranda dengan tombol **Unduh di Google Drive** agar pengguna langsung mendapat APK versi terbaru.
+3. Mengetuk ikon **Lonceng** membuka daftar notifikasi organisasi.
+4. **Klik Langsung ke Tujuan:** Mengetuk salah satu notifikasi (atau mengetuk notifikasi sistem di bar status Android) akan otomatis mengarahkan aplikasi ke halaman terkait dan membuka detailnya (detail Pengumuman, detail Agenda, detail Transaksi Kas, rincian Pemilih Polling, atau dialog Cek Update Aplikasi).
 
-### C. Ubah Nama Profil, Tema & Kata Sandi
+### C. Ubah Nama Profil, Tema, Kata Sandi & Cek Update Aplikasi
 1. Ketuk ikon **Roda Gigi (⚙️)** di kanan atas Beranda untuk membuka **Pengaturan Profil**.
-2. **Ubah Nama Tampilan:** Ketuk ikon pensil di samping nama atau tombol **Ubah Nama Profil**. Masukkan nama tampilan baru lalu simpan. Kolom `@username` ditampilkan dalam keadaan terkunci (*read-only*) dan tidak dapat diubah oleh pengguna.
+2. **Ubah Nama Tampilan:** Ketuk ikon pensil di samping nama atau tombol **Ubah Nama Profil**. Masukkan nama tampilan baru lalu simpan. Bagi non-Super Admin, kolom `@username` ditampilkan dalam keadaan terkunci (*read-only*)—hanya **`SUPER_ADMIN`** yang dapat mengubah `@username`.
 3. **Tampilan Tema:** Pilih **Otomatis** (mengikuti sistem Android), **Mode Gelap**, atau **Mode Terang**.
 4. **Ganti Password Akun:** Ketuk **Ganti Password Akun** untuk memperbarui kata sandi Anda kapan saja.
-5. Di bagian paling bawah sheet profil tertera informasi resmi **Bamper Connect • Versi 1.0 • © Bamper 08**.
+5. **Cek Update Aplikasi (Google Drive):** Ketuk **Cek Update Aplikasi** untuk memeriksa ke server apakah terdapat versi aplikasi lebih baru. Bila tersedia pembaruan, dialog menampilkan versi terbaru, catatan rilis, dan tombol **Unduh di Google Drive** yang membuka tautan resmi APK di browser/Google Drive. *(Khusus `SUPER_ADMIN`, tersedia pula tombol **Atur Link Update (Google Drive)**).*
+6. Di bagian paling bawah sheet profil tertera informasi versi aplikasi terpasang (misalnya **Bamper Connect • Versi 1.0 • © Bamper 08**).
 
 ### D. Ekspor Laporan Resmi (PDF & CSV)
 - Pada tab **Kas** (tombol **Ekspor**), kartu **Agenda Rapat** (tombol **Ekspor**), maupun **Audit Log** khusus Super Admin (tombol **Ekspor PDF**), pengguna dapat memilih:
@@ -137,13 +143,14 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
    - Beranda Super Admin menampilkan kotak akses cepat 2×2: **Pengumuman**, **QR & Hadir**, **Kelola Kas**, dan **Super Admin** *(tanpa menu Scan QR mandiri)*.
 3. **Kelola Akun (Tab Kelola → Chip `Kelola Akun`):**
    - **Lihat Ringkasan & Cari Akun:** Pantau total akun, akun aktif, status wajib ganti password, serta gunakan kolom pencarian dan filter peran.
-   - **Tambah Akun Baru:** Ketuk **Tambah Akun**, isi Nama Lengkap, Username, Password Sementara (minimal 6 karakter), lalu pilih Peran (`KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, atau `ANGGOTA`). Akun baru otomatis berstatus wajib ganti password saat login pertama.
+   - **Tambah Akun Baru:** Ketuk **Tambah Akun**, isi Nama Lengkap, Username, Password Sementara (minimal 6 karakter), lalu pilih Peran (`KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, atau `ANGGOTA`). Akun baru otomatis berstatus wajib ganti password saat login pertama.
    - **Unduh Daftar Anggota (PDF Berkop & CSV):** Ketuk tombol **Unduh Daftar** untuk menyimpan atau membagikan daftar anggota sesuai pencarian dan filter jabatan yang aktif dalam format **PDF (berkop resmi BAMPER '08)** atau **CSV**.
-   - **Unduh Template CSV:** Ketuk tombol **Template CSV** untuk menyimpan atau membagikan berkas contoh berkolom `username,nama_lengkap,role,password_sementara` (`Template_Impor_Anggota_BAMPER08.csv`). Nilai `role` yang valid: `ANGGOTA`, `BENDAHARA_RT`, `BENDAHARA`, `SEKRETARIS`, `KETUA` (kosong otomatis dianggap `ANGGOTA`; `SUPER_ADMIN` ditolak pada impor massal).
+   - **Unduh Template CSV:** Ketuk tombol **Template CSV** untuk menyimpan atau membagikan berkas contoh berkolom `username,nama_lengkap,role,password_sementara` (`Template_Impor_Anggota_BAMPER08.csv`). Nilai `role` yang valid: `ANGGOTA`, `BENDAHARA_RT`, `BENDAHARA`, `SEKRETARIS`, `WAKIL_KETUA`, `KETUA` (kosong otomatis dianggap `ANGGOTA`; `SUPER_ADMIN` ditolak pada impor massal).
    - **Impor Akun Massal via CSV:** Ketuk **Impor CSV**, pilih berkas `.csv` dari perangkat (mendukung pemisah `,` maupun `;`), lalu periksa **Pratinjau Impor CSV** yang memisahkan baris siap diimpor dan baris yang dilewati beserta alasannya (seperti username duplikat atau format tidak valid). Isi **Password Default Cadangan (min. 6 karakter)** untuk baris CSV yang mengosongkan kolom `password_sementara`, lalu ketuk **Impor Akun**. Setelah selesai, aplikasi menampilkan **Ringkasan Impor CSV** berisi jumlah akun berhasil dibuat dan daftar baris yang dilewati.
-   - **Atur Peran, Status Aktif & Hapus Akun:** Ketuk ikon edit/hapus pada kartu anggota untuk mengubah jabatan, mengaktifkan/menonaktifkan akun, mewajibkan ganti password, atau menghapus akun anggota.
+   - **Ubah Username, Peran, Status Aktif & Hapus Akun:** Ketuk ikon edit pada kartu akun (termasuk kartu akun Super Admin sendiri) untuk **mengubah `username`** secara atomik (otomatis memindahkan pemetaan login tanpa merusak kata sandi atau riwayat presensi/voting), mengubah nama tampilan, jabatan, mengaktifkan/menonaktifkan akun, mewajibkan ganti password, atau menghapus akun anggota.
    - **Reset Password Sementara di Aplikasi:** Untuk mengganti password anggota tanpa membuka Firebase Console, ketuk **Reset Password** pada kartu permintaan lupa password atau dari dialog edit akun, lalu masukkan **Password Sementara Baru (min. 6 karakter)**. Saat anggota login dengan password sementara tersebut, aplikasi mewajibkan mereka membuat password baru sendiri.
    - **Kelola Permintaan Lupa Password:** Antrean permintaan dari layar login muncul di bagian atas *Kelola Akun* lengkap dengan tombol **Reset Password**, **Tandai Selesai**, dan **Hapus**.
+   - **Atur Pembaruan Aplikasi (Google Drive):** Pada kartu **Pembaruan Aplikasi (Google Drive)** di sub-tab *Kelola Akun* (atau dari *Pengaturan Profil*), ketuk **Atur Link Update**, lalu masukkan **Kode Versi (`versionCode`)**, **Nama Versi (`versionName`)**, tautan Google Drive berawalan `https://...`, dan catatan rilis. Opsional, centang kirim notifikasi agar seluruh anggota mendapat pemberitahuan versi terbaru dan banner unduh di Beranda.
 4. **Audit Log Sistem (Tab Kelola → Chip `Audit Log`):**
    - **Filter Kategori:** Saring catatan berdasarkan **Semua**, **Akun & Reset**, **Keuangan**, **Agenda & QR**, atau **Polling & Info**.
    - **Ekspor PDF Audit Log:** Ketuk **Ekspor PDF** untuk menyimpan atau membagikan PDF berkop resmi BAMPER '08 yang isinya otomatis mengikuti filter kategori Audit Log yang sedang aktif.
@@ -155,13 +162,16 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 6. **Pembersihan Database Menyeluruh (`Zona Berbahaya • Reset Database`):**
    - **Kapan Digunakan:** Saat `SUPER_ADMIN` ingin mengosongkan seluruh data uji coba atau data periode lama sebelum aplikasi dipakai resmi oleh anggota.
    - **Langkah Eksekusi:**
-     1. Buka tab **Kelola** → chip **Kelola Akun**.
+     1. Login menggunakan akun `SUPER_ADMIN` utama yang ingin dipertahankan, lalu buka tab **Kelola** → chip **Kelola Akun**.
      2. Gulir ke kartu merah **Zona Berbahaya • Reset Database** di bagian paling bawah, lalu ketuk **Bersihkan Database (Sisakan Super Admin)**.
      3. Periksa rincian data yang dihapus, ketik kata kunci konfirmasi **`BERSIHKAN`**, lalu ketuk **Hapus & Reset Sekarang**.
-   - **Dampak Pembersihan:**
-     - **Dihapus permanen:** Seluruh akun anggota & pengurus non-Super Admin beserta pemetaan username-nya, seluruh agenda & presensi QR, seluruh transaksi kas (ringkasan kas otomatis disetel ke **`Rp 0`** / `0` transaksi), seluruh polling & voting, pengumuman, notifikasi, permintaan reset password, dan seluruh **Audit Log** (`0` catatan).
-     - **Tetap dipertahankan:** Profil **Super Admin**, pemetaan *username* login-nya, dan metadata *bootstrap* aplikasi tetap aman sehingga Super Admin tetap dapat keluar/masuk aplikasi tanpa kendala.
-     - **Pendaftaran Ulang Username Lama:** Apabila di kemudian hari *username* anggota yang sebelumnya dibersihkan ingin didaftarkan kembali, `SUPER_ADMIN` cukup membuat ulang atau mengimpor akun lewat CSV seperti biasa—sistem otomatis menyiapkan kredensial baru tanpa bentrok.
+   - **Dampak Pembersihan di Cloud Firestore:**
+     - **Dihapus permanen dari server:** Seluruh akun anggota & pengurus serta akun Super Admin lain (selain sesi yang sedang login), **seluruh pemetaan `usernames` termasuk dokumen yatim**, seluruh agenda & presensi QR, seluruh transaksi kas (ringkasan kas otomatis disetel ke **`Rp 0`** / `0` transaksi), seluruh polling & voting, pengumuman, notifikasi, permintaan reset password, dan seluruh **Audit Log** (`0` catatan).
+     - **Tetap dipertahankan & terverifikasi server:** Hanya **1 akun Super Admin yang sedang login**, pemetaan *username*-nya, dan metadata *bootstrap* aplikasi yang disisakan.
+   - **Penanganan Akun Lama di Firebase Console → Authentication:**
+     - Secara sistem keamanan Firebase, aplikasi Android tidak diizinkan menghapus kredensial Authentication milik pengguna lain (hanya dapat membersihkan Cloud Firestore). Akun yang dihapus dari Firestore tetap otomatis kehilangan akses membaca/menulis data aplikasi.
+     - Setelah reset selesai, dialog hasil menampilkan **Email Auth** dan **UID** milik Super Admin aktif beserta tombol **Salin Email / Salin UID**. Jika ingin daftar di **Firebase Console → Authentication → Users** ikut kosong, hapus seluruh akun lama di sana **kecuali** Email/UID Super Admin tersebut.
+     - **Pendaftaran Ulang Username Lama:** Apabila di kemudian hari *username* anggota yang sebelumnya dibersihkan ingin didaftarkan kembali (meskipun akun Auth lamanya belum dihapus dari Firebase Console), `SUPER_ADMIN` tetap dapat membuat ulang atau mengimpor akun lewat CSV seperti biasa—sistem otomatis menyiapkan kredensial baru tanpa bentrok.
 
 > **Catatan Khusus Super Admin:** Akun `SUPER_ADMIN` dikecualikan dari daftar peserta rapat, ekspor rekap kehadiran anggota, dan fitur Scan QR mandiri agar statistik kehadiran murni mencerminkan pengurus dan anggota.
 
@@ -193,7 +203,28 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 
 ---
 
-### 4.3 Sekretaris (`SEKRETARIS`)
+### 4.3 Wakil Ketua (`WAKIL_KETUA`)
+
+**Peran:** Pendamping pimpinan organisasi dengan hak akses operasional yang setara dengan Ketua dalam pengelolaan agenda rapat, kode QR presensi, koreksi kehadiran, pengumuman resmi, dan polling terbuka.
+
+#### Kemampuan & Langkah Penggunaan Utama
+1. **Beranda & Akses Cepat Wakil Ketua:**
+   - Memantau ringkasan kas (saldo, grafik tren, pemasukan & pengeluaran), agenda aktif, serta polling terbaru langsung dari **Beranda**.
+   - Tersedia akses cepat utama: **Scan QR** (presensi rapat pribadi), **QR & Hadir** (kelola agenda & presensi anggota), dan **Pengumuman** (kirim info resmi).
+2. **Mengirim & Menyematkan Pengumuman:**
+   - Ketuk **Buat** di bagian *Pengumuman Organisasi* (atau lewat Akses Cepat), isi judul dan isi pengumuman, aktifkan sakelar **Sematkan** bila diperlukan, lalu kirim. Wakil Ketua dapat menyematkan atau menghapus pengumuman miliknya sendiri.
+3. **Mengelola Agenda Rapat, QR & Presensi Manual (Tab `Kelola`):**
+   - Ketuk tombol `+` di kanan bawah untuk membuat agenda rapat baru (Judul, Agenda Pembahasan, Lokasi, tanggal kalender bebas, jam mulai fleksibel hingga menit, serta status QR aktif).
+   - Ketuk **Tampilkan QR** untuk menampilkan kode QR presensi, mengaktifkan/mematikan sesi QR, atau menekan **Regenerasi Token QR**.
+   - Ketuk **Daftar Hadir** untuk mengedit manual status kehadiran anggota (`Hadir`, `Izin`, `Tidak Hadir`) beserta catatan serta mengekspor rekap PDF/CSV.
+4. **Membuat & Mengelola Polling Terbuka (Tab `Polling`):**
+   - Ketuk tombol `+`, tulis pertanyaan, deskripsi, 2–8 pilihan jawaban, dan atur izin komentar anggota, serta tutup atau buka kembali polling kapan saja.
+5. **Presensi Pribadi, Kas & Voting:**
+   - Menggunakan tombol **Scan QR** di tengah *Capsule Dock* untuk presensi pribadi, memantau serta mengekspor laporan **Kas** (tanpa hak mengubah transaksi), dan berpartisipasi mengisi/mengubah suara pada **Polling Terbuka**.
+
+---
+
+### 4.4 Sekretaris (`SEKRETARIS`)
 
 **Peran:** Pengelola administrasi rapat, kesekretariatan, kode QR presensi, rekap kehadiran anggota, pengumuman, dan polling.
 
@@ -217,7 +248,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 
 ---
 
-### 4.4 Bendahara (`BENDAHARA`)
+### 4.5 Bendahara (`BENDAHARA`)
 
 **Peran:** Pengelola penuh transparansi keuangan organisasi yang mencatat, menyunting, menghapus, dan melaporkan seluruh mutasi kas.
 
@@ -241,7 +272,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 
 ---
 
-### 4.5 Bendahara RT (`BENDAHARA_RT`)
+### 4.6 Bendahara RT (`BENDAHARA_RT`)
 
 **Peran:** Bendahara tingkat RT yang bertugas mencatat mutasi pemasukan dan pengeluaran kas baru serta menyiarkan pengumuman organisasi, tanpa kewenangan mengubah atau menghapus riwayat transaksi yang sudah tersimpan.
 
@@ -259,7 +290,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 
 ---
 
-### 4.6 Anggota (`ANGGOTA`)
+### 4.7 Anggota (`ANGGOTA`)
 
 **Peran:** Peserta aktif organisasi yang melakukan presensi rapat melalui QR, memantau transparansi kas dan jadwal rapat, serta berpartisipasi aktif dalam polling terbuka.
 
@@ -270,7 +301,7 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 #### Kemampuan & Langkah Penggunaan Utama
 1. **Presensi Cepat via Scan QR:**
    - Ketuk tombol **Scan QR** emas di tengah *Capsule Dock* (atau dari Akses Cepat di Beranda).
-   - Berikan izin kamera saat diminta, lalu arahkan kamera ke kode QR yang ditampilkan oleh Sekretaris/Ketua. Gunakan ikon **Senter** di kanan atas bila ruangan redup. Status kehadiran otomatis tercatat **Hadir**.
+   - Berikan izin kamera saat diminta, lalu arahkan kamera ke kode QR yang ditampilkan oleh Ketua, Wakil Ketua, atau Sekretaris. Gunakan ikon **Senter** di kanan atas bila ruangan redup. Status kehadiran otomatis tercatat **Hadir**.
 2. **Berpartisipasi & Mengubah Jawaban di Polling Terbuka (Tab `Polling`):**
    - Ketuk **Pilih / Beri Suara** pada kartu polling berstatus **Terbuka**, pilih opsi jawaban, dan tuliskan komentar bila diizinkan.
    - **Ubah Jawaban & Komentar:** Selama polling masih berstatus **Terbuka**, Anda dapat menekan tombol **Ubah Suara** untuk mengganti pilihan atau memperbarui komentar Anda. Jika polling sudah berstatus **Ditutup**, jawaban terkunci dan tidak dapat diubah lagi.
@@ -278,9 +309,9 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 3. **Memantau Kas, Agenda & Pengumuman:**
    - Tab **Kas:** Memantau saldo, grafik arus kas, detail transaksi, serta mengekspor laporan PDF/CSV untuk transparansi bersama.
    - Tab **Kelola:** Melihat jadwal rapat beserta detail lokasi/waktu serta mengekspor rekap presensi.
-   - **Beranda & Notifikasi:** Membaca pengumuman penting dan mengetuk notifikasi untuk langsung membuka detail informasi terkait.
-4. **Pengaturan Profil Sendiri:**
-   - Melalui ikon **Pengaturan (⚙️)** di Beranda, Anggota dapat mengubah **Nama Tampilan** sendiri (dengan `@username` tetap terkunci), mengganti **Tema**, dan memperbarui **Password Akun**.
+   - **Beranda & Notifikasi:** Membaca pengumuman penting, melihat banner jika ada pembaruan versi aplikasi, dan mengetuk notifikasi untuk langsung membuka detail informasi terkait.
+4. **Pengaturan Profil & Cek Update Aplikasi:**
+   - Melalui ikon **Pengaturan (⚙️)** di Beranda, Anggota dapat mengubah **Nama Tampilan** sendiri (dengan `@username` tetap terkunci—hubungi `SUPER_ADMIN` jika perlu ubah username), mengganti **Tema**, memperbarui **Password Akun**, dan menekan **Cek Update Aplikasi** untuk mengunduh versi terbaru lewat Google Drive.
 
 ---
 
@@ -289,9 +320,12 @@ Tabel berikut merangkum seluruh kewenangan yang diatur oleh aplikasi dan diverif
 | Kendala | Penyebab Umum | Solusi |
 | :--- | :--- | :--- |
 | **Lupa kata sandi saat login** | Kata sandi akun lupa atau belum diganti | Ketuk **Lupa Password?** pada layar masuk untuk mengirim permintaan ke `SUPER_ADMIN`. Setelah `SUPER_ADMIN` menyetel password sementara baru di aplikasi, login lalu buat password baru Anda. |
+| **Ingin mengubah `@username` akun** | Hanya `SUPER_ADMIN` yang memiliki izin mengubah username | Hubungi `SUPER_ADMIN` agar mengubahnya lewat tab **Kelola → Kelola Akun → Edit Akun**. Setelah diubah, masuklah menggunakan `username` baru dan kata sandi lama Anda. |
 | **Muncul layar gagal memuat profil** | Koneksi internet terputus saat sinkronisasi awal | Periksa koneksi internet lalu ketuk **Muat Ulang Profil**. |
-| **Scan QR gagal atau ditolak** | QR sudah dinonaktifkan, token diperbarui, atau akun berstatus nonaktif | Pastikan Sekretaris/Ketua masih mengaktifkan sesi QR dan Anda memindai QR versi terbaru, atau hubungi `SUPER_ADMIN` jika akun dinonaktifkan. |
-| **Tombol `Ubah Suara` pada Polling tidak muncul** | Polling sudah ditutup oleh Ketua/Sekretaris/Super Admin | Pengubahan pilihan dan komentar hanya diizinkan selama polling berstatus **Terbuka**. |
-| **Menu `Scan QR` tidak muncul di akun Super Admin** | Kebijakan sistem mengecualikan `SUPER_ADMIN` dari daftar hadir | Ini perilaku normal. Gunakan akun peran `KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, atau `ANGGOTA` untuk presensi QR mandiri. |
+| **Scan QR gagal atau ditolak** | QR sudah dinonaktifkan, token diperbarui, atau akun berstatus nonaktif | Pastikan Ketua/Wakil Ketua/Sekretaris masih mengaktifkan sesi QR dan Anda memindai QR versi terbaru, atau hubungi `SUPER_ADMIN` jika akun dinonaktifkan. |
+| **Tombol `Ubah Suara` pada Polling tidak muncul** | Polling sudah ditutup oleh Ketua/Wakil Ketua/Sekretaris/Super Admin | Pengubahan pilihan dan komentar hanya diizinkan selama polling berstatus **Terbuka**. |
+| **Menu `Scan QR` tidak muncul di akun Super Admin** | Kebijakan sistem mengecualikan `SUPER_ADMIN` dari daftar hadir | Ini perilaku normal. Gunakan akun peran `KETUA`, `WAKIL_KETUA`, `SEKRETARIS`, `BENDAHARA`, `BENDAHARA_RT`, atau `ANGGOTA` untuk presensi QR mandiri. |
+| **Menu `Cek Update Aplikasi` menampilkan belum ada konfigurasi / tautan gagal** | `SUPER_ADMIN` belum mengatur versi dan link Google Drive | Minta `SUPER_ADMIN` membuka **Kelola Akun → Atur Link Update** (atau **Pengaturan Profil → Atur Link Update**) lalu mengisi versi terbaru dan tautan Google Drive `https://...` yang dapat diakses publik (*Anyone with the link*). |
 | **Sebagian baris CSV dilewati saat impor akun** | Username duplikat, format tidak valid, atau kolom wajib kosong | Periksa daftar alasan pada dialog **Ringkasan Impor CSV**, perbaiki baris terkait pada berkas CSV Anda (atau unduh ulang **Template CSV**), lalu unggah kembali hanya baris yang diperbaiki. |
-| **Ingin mengosongkan seluruh data uji coba agar hanya tersisa Super Admin** | Data uji coba masih tersimpan di Cloud Firestore | Masuk sebagai `SUPER_ADMIN` → tab **Kelola** → **Kelola Akun** → ketuk **Bersihkan Database (Sisakan Super Admin)** pada kartu *Zona Berbahaya*, ketik **`BERSIHKAN`**, lalu konfirmasi. Saldo kas otomatis menjadi `Rp 0`, seluruh Audit Log bersih, dan akun `SUPER_ADMIN` tetap bisa login. |
+| **Ingin mengosongkan seluruh data uji coba agar hanya tersisa Super Admin** | Data uji coba masih tersimpan di Cloud Firestore | Masuk sebagai `SUPER_ADMIN` utama → tab **Kelola** → **Kelola Akun** → ketuk **Bersihkan Database (Sisakan Super Admin)** pada kartu *Zona Berbahaya*, ketik **`BERSIHKAN`**, lalu konfirmasi. Saldo kas otomatis menjadi `Rp 0`, seluruh Audit Log & dokumen `usernames` yatim bersih, dan hanya `SUPER_ADMIN` aktif yang tersisa di Firestore. |
+| **Akun user lama masih terlihat di Firebase Console → Authentication setelah reset database** | Firebase Auth SDK klien Android hanya dapat menghapus data Firestore, bukan akun Authentication user lain | Ini normal dan akun lama tersebut sudah tidak memiliki akses data di Firestore. Jika ingin daftar Authentication di Firebase Console juga bersih total, salin **Email Auth / UID** Super Admin aktif pada dialog hasil reset, lalu buka **Firebase Console → Authentication → Users** dan hapus akun lama selain Email/UID tersebut. |

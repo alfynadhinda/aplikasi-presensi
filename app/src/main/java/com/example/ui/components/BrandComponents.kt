@@ -101,6 +101,7 @@ fun RoleBadgeChip(
     val (bg, fg) = when (role) {
         UserRole.SUPER_ADMIN -> MaterialTheme.colorScheme.primary to MaterialTheme.colorScheme.onPrimary
         UserRole.KETUA -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        UserRole.WAKIL_KETUA -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         UserRole.SEKRETARIS -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         UserRole.BENDAHARA -> bamperColors.income.copy(alpha = if (bamperColors.isDark) 0.18f else 0.12f) to bamperColors.income
         UserRole.BENDAHARA_RT -> bamperColors.financeRt.copy(alpha = if (bamperColors.isDark) 0.18f else 0.12f) to bamperColors.financeRt

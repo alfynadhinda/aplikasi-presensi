@@ -9,6 +9,7 @@ import com.google.firebase.firestore.ServerTimestamp
 enum class UserRole(val labelId: String, val badgeDesc: String) {
     SUPER_ADMIN("Super Admin", "Akses penuh seluruh sistem"),
     KETUA("Ketua", "Pimpinan organisasi, agenda, QR & polling"),
+    WAKIL_KETUA("Wakil Ketua", "Wakil pimpinan organisasi, agenda, QR & polling"),
     SEKRETARIS("Sekretaris", "Admin agenda, QR presensi, koreksi hadir & polling"),
     BENDAHARA("Bendahara", "Admin keuangan & transaksi kas"),
     BENDAHARA_RT("Bendahara RT", "Catat pemasukan & pengeluaran kas RT"),
@@ -17,12 +18,12 @@ enum class UserRole(val labelId: String, val badgeDesc: String) {
     val canManageUsers: Boolean get() = this == SUPER_ADMIN
     val canRecordFinance: Boolean get() = this == SUPER_ADMIN || this == BENDAHARA || this == BENDAHARA_RT
     val canManageFinance: Boolean get() = this == SUPER_ADMIN || this == BENDAHARA
-    val canManageAgendasAndQr: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
-    val canEditManualAttendance: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
-    val canManagePolls: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS
+    val canManageAgendasAndQr: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS
+    val canEditManualAttendance: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS
+    val canManagePolls: Boolean get() = this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS
     val canViewAuditLogs: Boolean get() = this == SUPER_ADMIN
     val canCreateAnnouncements: Boolean get() =
-        this == SUPER_ADMIN || this == KETUA || this == SEKRETARIS || this == BENDAHARA || this == BENDAHARA_RT
+        this == SUPER_ADMIN || this == KETUA || this == WAKIL_KETUA || this == SEKRETARIS || this == BENDAHARA || this == BENDAHARA_RT
     val canDeletePolls: Boolean get() = this == SUPER_ADMIN
     val canDeletePollVotes: Boolean get() = this == SUPER_ADMIN
     val canDeleteAgendas: Boolean get() = this == SUPER_ADMIN
@@ -276,4 +277,17 @@ data class PasswordResetRequest(
 ) {
     val parsedStatus: ResetRequestStatus get() = ResetRequestStatus.fromRaw(status)
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AppUpdateConfig(
+    @DocumentId val id: String = "",
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val driveUrl: String = "",
+    val releaseNotes: String = "",
+    val updatedByUid: String = "",
+    val updatedByName: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 

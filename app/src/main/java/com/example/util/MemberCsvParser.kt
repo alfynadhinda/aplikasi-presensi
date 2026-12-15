@@ -164,12 +164,13 @@ object MemberCsvParser {
             "SUPER_ADMIN", "SUPERADMIN" ->
                 null to "Role SUPER_ADMIN tidak diperbolehkan pada impor massal CSV."
             "KETUA" -> UserRole.KETUA to null
+            "WAKIL_KETUA", "WAKILKETUA", "WAKET" -> UserRole.WAKIL_KETUA to null
             "SEKRETARIS" -> UserRole.SEKRETARIS to null
             "BENDAHARA", "BENDAHARA_UTAMA" -> UserRole.BENDAHARA to null
             "BENDAHARA_RT", "BENDAHARART" -> UserRole.BENDAHARA_RT to null
             "ANGGOTA" -> UserRole.ANGGOTA to null
             else ->
-                null to "Role '$rawRole' tidak dikenal (gunakan ANGGOTA, BENDAHARA_RT, BENDAHARA, SEKRETARIS, atau KETUA)."
+                null to "Role '$rawRole' tidak dikenal (gunakan ANGGOTA, BENDAHARA_RT, BENDAHARA, SEKRETARIS, WAKIL_KETUA, atau KETUA)."
         }
     }
 

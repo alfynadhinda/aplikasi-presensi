@@ -101,8 +101,10 @@ import com.example.util.MemberCsvParser
 import com.example.viewmodel.CsvImportProgress
 import com.example.viewmodel.CsvImportReport
 import com.example.data.AgendaAttendanceRepository
+import com.example.data.AuthRepository
 import com.example.data.DatabaseCleanupResult
 import com.example.model.Agenda
+import com.example.model.AppUpdateConfig
 import com.example.model.AttendanceStatus
 import com.example.model.AuditLog
 import com.example.model.ExportFormat
@@ -160,8 +162,9 @@ fun AgendaScreen(
         temporaryPassword: String,
         onSuccess: () -> Unit
     ) -> Unit,
-    onUpdateUserRoleAndStatus: (
+    onUpdateUserAccount: (
         targetUser: UserProfile,
+        newUsername: String,
         newRole: UserRole,
         active: Boolean,
         requirePasswordChange: Boolean,
@@ -201,6 +204,8 @@ fun AgendaScreen(
     databaseCleanupResult: DatabaseCleanupResult? = null,
     onResetOrganizationDatabase: (onSuccess: () -> Unit) -> Unit = {},
     onDismissDatabaseCleanupResult: () -> Unit = {},
+    appUpdateConfig: AppUpdateConfig? = null,
+    onOpenManageAppUpdate: () -> Unit = {},
     focusedAgendaId: String? = null,
     onClearFocusedAgenda: () -> Unit = {},
     onOpenScanQr: () -> Unit = {}
@@ -412,7 +417,7 @@ fun AgendaScreen(
                                     EmptyStateCard(
                                         icon = Icons.Filled.EventNote,
                                         title = "Belum Ada Agenda Rapat",
-                                        subtitle = "Sekretaris, Ketua, atau Super Admin dapat membuat agenda beserta QR presensi di sini."
+                                        subtitle = "Sekretaris, Wakil Ketua, Ketua, atau Super Admin dapat membuat agenda beserta QR presensi di sini."
                                     )
                                 }
                             } else {
@@ -438,11 +443,13 @@ fun AgendaScreen(
                         currentProfile = profile,
                         allUsersState = allUsersState,
                         passwordResetRequestsState = passwordResetRequestsState,
+                        appUpdateConfig = appUpdateConfig,
                         searchQuery = userSearchQuery,
                         onSearchQueryChange = { userSearchQuery = it },
                         selectedRoleFilter = selectedRoleFilter,
                         onRoleFilterChange = { selectedRoleFilter = it },
                         onOpenCreateUser = { showCreateUserDialog = true },
+                        onOpenManageAppUpdate = onOpenManageAppUpdate,
                         onOpenExportMembers = { usersList, label ->
                             exportMembersRequest = usersList to label
                         },
@@ -594,8 +601,8 @@ fun AgendaScreen(
             canManageTarget = canManageTarget,
             isBusy = isBusy,
             onDismiss = { editingUser = null },
-            onSave = { newRole, active, requirePassChange ->
-                onUpdateUserRoleAndStatus(user, newRole, active, requirePassChange) {
+            onSave = { newUsername, newRole, active, requirePassChange ->
+                onUpdateUserAccount(user, newUsername, newRole, active, requirePassChange) {
                     editingUser = null
                 }
             },
@@ -703,7 +710,7 @@ fun AgendaScreen(
     if (showMemberTemplateSheet) {
         ExportReportSheet(
             title = "Template CSV Impor Anggota",
-            subtitle = "Kolom wajib: username, nama_lengkap, role (opsional), password_sementara (opsional). Role valid: ANGGOTA, BENDAHARA_RT, BENDAHARA, SEKRETARIS, KETUA.",
+            subtitle = "Kolom wajib: username, nama_lengkap, role (opsional), password_sementara (opsional). Role valid: ANGGOTA, BENDAHARA_RT, BENDAHARA, SEKRETARIS, WAKIL_KETUA, KETUA.",
             showPdfOptions = false,
             showCsvOptions = true,
             onDismiss = { showMemberTemplateSheet = false },
@@ -1557,16 +1564,19 @@ private fun EditUserRoleDialog(
     canManageTarget: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSave: (UserRole, Boolean, Boolean) -> Unit,
+    onSave: (String, UserRole, Boolean, Boolean) -> Unit,
     onRequestResetPassword: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
+    var usernameInput by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.username) }
     var selectedRole by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.parsedRole) }
     var active by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.active) }
     var requirePassChange by rememberSaveable(targetUser.id) { mutableStateOf(targetUser.mustChangePassword) }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("edit_user_dialog"),
         title = { Text("Edit Akun @${targetUser.username}") },
         text = {
             Column(
@@ -1574,6 +1584,25 @@ private fun EditUserRoleDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(targetUser.fullName, style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = usernameInput,
+                    onValueChange = {
+                        if (it.length <= 32) {
+                            usernameInput = it.lowercase()
+                            localError = null
+                        }
+                    },
+                    label = { Text("Username (Khusus Super Admin)") },
+                    supportingText = {
+                        Text("Login tetap memakai password pengguna saat ini; pemetaan username otomatis dipindahkan.")
+                    },
+                    singleLine = true,
+                    shape = BamperTextFieldShape,
+                    colors = bamperOutlinedTextFieldColors(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_user_username_input")
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Text("Role / Jabatan", style = MaterialTheme.typography.labelLarge)
                 Row(
@@ -1583,10 +1612,18 @@ private fun EditUserRoleDialog(
                     UserRole.entries.forEach { r ->
                         FilterChip(
                             selected = selectedRole == r,
-                            onClick = { selectedRole = r },
+                            onClick = { if (canManageTarget) selectedRole = r },
+                            enabled = canManageTarget || selectedRole == r,
                             label = { Text(r.labelId) }
                         )
                     }
+                }
+                if (!canManageTarget) {
+                    Text(
+                        text = "Jabatan dan status aktif akun Super Admin ini terkunci demi keamanan sistem.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1594,7 +1631,11 @@ private fun EditUserRoleDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Akun Aktif", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = active, onCheckedChange = { active = it })
+                    Switch(
+                        checked = active,
+                        onCheckedChange = { if (canManageTarget) active = it },
+                        enabled = canManageTarget
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1603,6 +1644,13 @@ private fun EditUserRoleDialog(
                 ) {
                     Text("Wajib ganti password", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = requirePassChange, onCheckedChange = { requirePassChange = it })
+                }
+                if (!localError.isNullOrBlank()) {
+                    Text(
+                        text = localError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
                 if (canManageTarget) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -1647,8 +1695,20 @@ private fun EditUserRoleDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(selectedRole, active, requirePassChange) },
-                enabled = !isBusy
+                onClick = {
+                    val cleanUsername = AuthRepository.normalizeUsername(usernameInput)
+                    if (!AuthRepository.isValidUsername(cleanUsername)) {
+                        localError = "Username minimal 3 karakter (huruf kecil, angka, '.', '_', '-')."
+                    } else {
+                        val effectiveRole = if (canManageTarget) selectedRole else targetUser.parsedRole
+                        val effectiveActive = if (canManageTarget) active else targetUser.active
+                        onSave(cleanUsername, effectiveRole, effectiveActive, requirePassChange)
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("save_edit_user_button")
             ) { Text("Simpan") }
         },
         dismissButton = {

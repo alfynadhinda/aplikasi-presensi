@@ -42,16 +42,20 @@ class MemberCsvParserTest {
     fun parse_semicolonCsvWithBom_andFriendlyRoleNames() {
         val csv = "\uFEFFusername;nama_lengkap;role;password_sementara\n" +
             "@Rina.Putri;Rina Putri;Bendahara RT;pass1234\n" +
-            "dani.k;Dani Kusuma;Sekretaris;pass5678"
+            "dani.k;Dani Kusuma;Sekretaris;pass5678\n" +
+            "bagus.p;Bagus Pratama;Wakil Ketua;pass9012\n" +
+            "eka.w;Eka Wijaya;waket;pass3456"
 
         val result = MemberCsvParser.parse(csv, existingUsernames = emptySet())
 
         assertNull(result.headerError)
         assertEquals(';', result.delimiterUsed)
-        assertEquals(2, result.validRows.size)
+        assertEquals(4, result.validRows.size)
         assertEquals("rina.putri", result.validRows[0].username)
         assertEquals(UserRole.BENDAHARA_RT, result.validRows[0].role)
         assertEquals(UserRole.SEKRETARIS, result.validRows[1].role)
+        assertEquals(UserRole.WAKIL_KETUA, result.validRows[2].role)
+        assertEquals(UserRole.WAKIL_KETUA, result.validRows[3].role)
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -46,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +78,7 @@ import com.example.model.NotificationDeepLink
 import com.example.model.ThemeMode
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.UserRole
 import com.example.service.NotificationHelper
 import com.example.service.ReportExportService
 import com.example.ui.components.BamperEmblemImage
@@ -83,11 +86,13 @@ import com.example.ui.components.BamperTextFieldShape
 import com.example.ui.components.CapsuleDockBar
 import com.example.ui.components.bamperOutlinedTextFieldColors
 import com.example.ui.screens.AgendaScreen
+import com.example.ui.screens.AppUpdateStatusDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChangePasswordDialog
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.FirstLoginPasswordAlertDialog
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ManageAppUpdateDialog
 import com.example.ui.screens.PollScreen
 import com.example.ui.screens.ScanQrScreen
 import com.example.ui.theme.Bamper08Theme
@@ -98,6 +103,7 @@ import com.example.viewmodel.AuthViewModel
 import com.example.viewmodel.ProfileLoadState
 import com.example.viewmodel.MainFeatureViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val systemNotificationDeepLink = MutableStateFlow<NotificationDeepLink?>(null)
@@ -329,10 +335,14 @@ private fun AuthenticatedPortal(
     val csvImportReport by mainViewModel.csvImportReport.collectAsStateWithLifecycle()
     val databaseCleanupProgress by mainViewModel.databaseCleanupProgress.collectAsStateWithLifecycle()
     val databaseCleanupResult by mainViewModel.databaseCleanupResult.collectAsStateWithLifecycle()
+    val appUpdateConfig by mainViewModel.appUpdateConfigState.collectAsStateWithLifecycle()
+    val appUpdateCheckBusy by mainViewModel.appUpdateCheckBusy.collectAsStateWithLifecycle()
+    val appUpdateDialogState by mainViewModel.appUpdateDialogState.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showScanScreen by rememberSaveable { mutableStateOf(false) }
     var showOptionalPasswordDialog by rememberSaveable { mutableStateOf(false) }
+    var showManageAppUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeepLink by remember { mutableStateOf<NotificationDeepLink?>(null) }
     var focusedAgendaId by rememberSaveable { mutableStateOf<String?>(null) }
     var focusedAnnouncementId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -340,6 +350,17 @@ private fun AuthenticatedPortal(
     var fallbackNotificationDetail by remember { mutableStateOf<NotificationDeepLink?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val openDriveUrl: (String) -> Unit = { rawUrl ->
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl))
+            context.startActivity(intent)
+        }.onFailure {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("Tidak dapat membuka tautan Google Drive di perangkat ini.")
+            }
+        }
+    }
 
     LaunchedEffect(externalDeepLink) {
         val link = externalDeepLink ?: return@LaunchedEffect
@@ -404,7 +425,11 @@ private fun AuthenticatedPortal(
                 }
             }
             NotificationCategory.SYSTEM -> {
-                fallbackNotificationDetail = link
+                if (link.referenceId == "app_update") {
+                    mainViewModel.checkForAppUpdate()
+                } else {
+                    fallbackNotificationDetail = link
+                }
             }
         }
         pendingDeepLink = null
@@ -523,6 +548,8 @@ private fun AuthenticatedPortal(
                         announcementsState = announcementsState,
                         isBusy = actionBusy,
                         isProfileBusy = authBusy,
+                        appUpdateConfig = appUpdateConfig,
+                        isCheckingAppUpdate = appUpdateCheckBusy,
                         onNavigateTab = { tab ->
                             if (tab == MainTab.SCAN) {
                                 if (profile.parsedRole.canScanQrForSelf) showScanScreen = true
@@ -539,7 +566,26 @@ private fun AuthenticatedPortal(
                             onClearAuthMessages()
                             showOptionalPasswordDialog = true
                         },
-                        onUpdateOwnName = onUpdateOwnName,
+                        onUpdateOwnProfile = { newName, newUsername, done ->
+                            if (profile.parsedRole == UserRole.SUPER_ADMIN && newUsername != null) {
+                                mainViewModel.updateSuperAdminOwnProfile(
+                                    currentProfile = profile,
+                                    newFullName = newName,
+                                    newUsername = newUsername,
+                                    onSuccess = done
+                                )
+                            } else {
+                                onUpdateOwnName(newName, done)
+                            }
+                        },
+                        onCheckAppUpdate = { mainViewModel.checkForAppUpdate() },
+                        onOpenAppUpdateDetails = { mainViewModel.openCurrentAppUpdateDialog() },
+                        onOpenDriveUrl = openDriveUrl,
+                        onOpenManageAppUpdate = {
+                            if (profile.parsedRole == UserRole.SUPER_ADMIN) {
+                                showManageAppUpdateDialog = true
+                            }
+                        },
                         onChangeThemeMode = onChangeThemeMode,
                         onCreateAnnouncement = { title, body, pinned, done ->
                             mainViewModel.createAnnouncement(title, body, pinned, profile, done)
@@ -642,8 +688,16 @@ private fun AuthenticatedPortal(
                         onCreateMemberAccount = { username, fullName, role, tempPass, done ->
                             mainViewModel.createMemberAccount(username, fullName, role, tempPass, profile, done)
                         },
-                        onUpdateUserRoleAndStatus = { targetUser, newRole, active, reqChange, done ->
-                            mainViewModel.updateUserRoleAndStatus(targetUser, newRole, active, reqChange, profile, done)
+                        onUpdateUserAccount = { targetUser, newUsername, newRole, active, reqChange, done ->
+                            mainViewModel.updateUserAccountByAdmin(
+                                targetUser = targetUser,
+                                newUsername = newUsername,
+                                newRole = newRole,
+                                active = active,
+                                requirePasswordChange = reqChange,
+                                actor = profile,
+                                onSuccess = done
+                            )
                         },
                         onDeleteUserAccount = { targetUser, done ->
                             mainViewModel.deleteUserAccount(targetUser, profile, done)
@@ -709,6 +763,12 @@ private fun AuthenticatedPortal(
                         onDismissDatabaseCleanupResult = {
                             mainViewModel.clearDatabaseCleanupResult()
                         },
+                        appUpdateConfig = appUpdateConfig,
+                        onOpenManageAppUpdate = {
+                            if (profile.parsedRole == UserRole.SUPER_ADMIN) {
+                                showManageAppUpdateDialog = true
+                            }
+                        },
                         focusedAgendaId = focusedAgendaId,
                         onClearFocusedAgenda = { focusedAgendaId = null },
                         onOpenScanQr = {
@@ -767,6 +827,43 @@ private fun AuthenticatedPortal(
         NotificationDetailFallbackDialog(
             detail = detail,
             onDismiss = { fallbackNotificationDetail = null }
+        )
+    }
+
+    appUpdateDialogState?.let { state ->
+        AppUpdateStatusDialog(
+            config = state.config,
+            checkedFromServer = state.checkedFromServer,
+            isSuperAdmin = profile.parsedRole == UserRole.SUPER_ADMIN,
+            onDismiss = { mainViewModel.dismissAppUpdateDialog() },
+            onOpenDriveUrl = { url ->
+                mainViewModel.dismissAppUpdateDialog()
+                openDriveUrl(url)
+            },
+            onOpenManageUpdate = {
+                mainViewModel.dismissAppUpdateDialog()
+                showManageAppUpdateDialog = true
+            }
+        )
+    }
+
+    if (showManageAppUpdateDialog && profile.parsedRole == UserRole.SUPER_ADMIN) {
+        ManageAppUpdateDialog(
+            existingConfig = appUpdateConfig,
+            isBusy = actionBusy,
+            onDismiss = { if (!actionBusy) showManageAppUpdateDialog = false },
+            onPublish = { versionCode, versionName, driveUrl, releaseNotes, notifyMembers ->
+                mainViewModel.publishAppUpdate(
+                    latestVersionCode = versionCode,
+                    latestVersionName = versionName,
+                    driveUrl = driveUrl,
+                    releaseNotes = releaseNotes,
+                    notifyMembers = notifyMembers,
+                    actor = profile
+                ) {
+                    showManageAppUpdateDialog = false
+                }
+            }
         )
     }
 }

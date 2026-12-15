@@ -18,7 +18,7 @@
       "properties": {
         "username": { "type": "string" },
         "fullName": { "type": "string" },
-        "role": { "type": "string", "enum": ["SUPER_ADMIN", "KETUA", "SEKRETARIS", "BENDAHARA", "BENDAHARA_RT", "ANGGOTA"] },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "KETUA", "WAKIL_KETUA", "SEKRETARIS", "BENDAHARA", "BENDAHARA_RT", "ANGGOTA"] },
         "mustChangePassword": { "type": "boolean" },
         "active": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -202,12 +202,27 @@
         "resolvedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["username", "requesterName", "contactOrNote", "status", "createdAt"]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "Latest Android APK release version and Google Drive download URL managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer" },
+        "latestVersionName": { "type": "string" },
+        "driveUrl": { "type": "string" },
+        "releaseNotes": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedByName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "driveUrl", "releaseNotes", "updatedByUid", "updatedByName", "updatedAt"]
     }
   },
   "firestore": {
     "/system_meta/{docId}": {
       "schema": { "$ref": "#/entities/SystemBootstrap" },
-      "description": "First-run Super Admin bootstrap lock."
+      "description": "First-run Super Admin bootstrap lock ('bootstrap') and Google Drive app update config ('app_update')."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

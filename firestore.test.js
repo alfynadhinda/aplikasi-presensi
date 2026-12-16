@@ -1574,10 +1574,59 @@ test("Member Directory RBAC: Ketua, Wakil Ketua, Sekretaris, Bendahara can list 
   await assertSucceeds(anggotaDb.collection("users").doc(ANGGOTA_UID).get());
 });
 
+test("App Update Cleanup RBAC: only Super Admin can delete /system_meta/app_update + app_update notifications and log CLEAR_APP_UPDATE", async () => {
+  await seedRoles();
+  const now = new Date(Date.now() - 2000);
 
+  const superDb = testEnv.authenticatedContext(SUPER_UID).firestore();
+  const ketuaDb = testEnv.authenticatedContext(KETUA_UID).firestore();
+  const anggotaDb = testEnv.authenticatedContext(ANGGOTA_UID).firestore();
 
+  // Super Admin publishes app_update + SYSTEM notification with referenceId=app_update
+  const pubBatch = superDb.batch();
+  pubBatch.set(superDb.collection("system_meta").doc("app_update"), {
+    latestVersionCode: 2,
+    latestVersionName: "1.1.0",
+    driveUrl: "https://drive.google.com/file/d/bamper08-v110/view?usp=sharing",
+    releaseNotes: "Rilis pembaruan",
+    updatedByUid: SUPER_UID,
+    updatedByName: "Super Admin BAMPER",
+    updatedAt: now,
+  });
+  pubBatch.set(superDb.collection("notifications").doc("notif_app_update_1"), {
+    title: "Pembaruan Aplikasi v1.1.0 Tersedia",
+    body: "Versi terbaru BAMPER Connect 1.1.0 tersedia di Google Drive.",
+    category: "SYSTEM",
+    referenceId: "app_update",
+    createdByUid: SUPER_UID,
+    createdAt: now,
+  });
+  await assertSucceeds(pubBatch.commit());
 
+  // Non-Super Admin cannot delete update config or the update notification
+  await assertFails(ketuaDb.collection("system_meta").doc("app_update").delete());
+  await assertFails(ketuaDb.collection("notifications").doc("notif_app_update_1").delete());
+  await assertFails(anggotaDb.collection("notifications").doc("notif_app_update_1").delete());
 
+  // Super Admin clears both app_update config and notifications, then records CLEAR_APP_UPDATE audit log
+  const clearBatch = superDb.batch();
+  clearBatch.delete(superDb.collection("system_meta").doc("app_update"));
+  clearBatch.delete(superDb.collection("notifications").doc("notif_app_update_1"));
+  await assertSucceeds(clearBatch.commit());
 
+  await assertSucceeds(
+    superDb.collection("audit_logs").doc("audit_clear_update_1").set({
+      actorUid: SUPER_UID,
+      actorName: "Super Admin BAMPER",
+      actorRole: "SUPER_ADMIN",
+      action: "CLEAR_APP_UPDATE",
+      targetSummary: "Hapus info update (v1.1.0 (code=2)) & 1 notifikasi lonceng",
+      createdAt: now,
+    })
+  );
 
-
+  const afterConfig = await superDb.collection("system_meta").doc("app_update").get();
+  const afterNotif = await superDb.collection("notifications").doc("notif_app_update_1").get();
+  assert.equal(afterConfig.exists, false);
+  assert.equal(afterNotif.exists, false);
+});

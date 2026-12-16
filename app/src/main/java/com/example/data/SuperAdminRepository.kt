@@ -59,6 +59,12 @@ data class DatabaseCleanupResult(
             deletedAuditLogsCount
 }
 
+data class ClearAppUpdateResult(
+    val hadConfig: Boolean,
+    val deletedVersionLabel: String,
+    val deletedNotificationIds: List<String>
+)
+
 class SuperAdminRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -239,6 +245,81 @@ class SuperAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAppUpdateConfigAndNotifications(
+        actor: UserProfile
+    ): Result<ClearAppUpdateResult> {
+        var currentPath = "system_meta/app_update"
+        return try {
+            val adminUid = auth.currentUser?.uid
+                ?: return Result.failure(IllegalStateException("Harus login sebagai Super Admin."))
+            require(actor.parsedRole == UserRole.SUPER_ADMIN) {
+                "Hanya Super Admin yang dapat menghapus info pembaruan aplikasi."
+            }
+
+            val configRef = db.collection("system_meta").document("app_update")
+            val configSnap = try {
+                configRef.get(Source.SERVER).await()
+            } catch (_: Exception) {
+                configRef.get().await()
+            }
+            val hadConfig = configSnap.exists()
+            val versionName = configSnap.getString("latestVersionName").orEmpty().trim()
+            val versionCode = configSnap.getLong("latestVersionCode") ?: 0L
+            val versionLabel = when {
+                hadConfig && versionName.isNotBlank() && versionCode > 0L -> "v$versionName (code=$versionCode)"
+                hadConfig && versionName.isNotBlank() -> "v$versionName"
+                hadConfig -> "app_update"
+                else -> "tidak terpasang"
+            }
+
+            currentPath = "notifications"
+            val notifQuery = db.collection("notifications").whereEqualTo("referenceId", "app_update")
+            val notifSnap = try {
+                notifQuery.get(Source.SERVER).await()
+            } catch (_: Exception) {
+                notifQuery.get().await()
+            }
+            val notifDocs = notifSnap.documents
+            val deletedNotificationIds = notifDocs.map { it.id }
+
+            val refsToDelete = buildList {
+                if (hadConfig) add(configRef)
+                addAll(notifDocs.map { it.reference })
+            }
+            if (refsToDelete.isNotEmpty()) {
+                commitDeletesInChunks(refsToDelete)
+
+                currentPath = "audit_logs"
+                val safeActorName = actor.fullName.trim().take(80).let {
+                    if (it.length >= 2) it else "Super Admin"
+                }
+                db.collection("audit_logs").document().set(
+                    mapOf(
+                        "actorUid" to adminUid,
+                        "actorName" to safeActorName,
+                        "actorRole" to actor.role,
+                        "action" to "CLEAR_APP_UPDATE",
+                        "targetSummary" to "Hapus info update ($versionLabel) & ${deletedNotificationIds.size} notifikasi lonceng".take(240),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            Result.success(
+                ClearAppUpdateResult(
+                    hadConfig = hadConfig,
+                    deletedVersionLabel = versionLabel,
+                    deletedNotificationIds = deletedNotificationIds
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, currentPath)
             Result.failure(e)
         }
     }

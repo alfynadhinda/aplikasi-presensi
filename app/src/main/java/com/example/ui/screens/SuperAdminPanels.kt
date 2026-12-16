@@ -95,12 +95,14 @@ fun LazyListScope.superAdminAccountsSection(
     allUsersState: UiState<List<UserProfile>>,
     passwordResetRequestsState: UiState<List<PasswordResetRequest>>,
     appUpdateConfig: AppUpdateConfig?,
+    appUpdateNotificationCount: Int = 0,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     selectedRoleFilter: UserRole?,
     onRoleFilterChange: (UserRole?) -> Unit,
     onOpenCreateUser: () -> Unit,
     onOpenManageAppUpdate: () -> Unit,
+    onRequestClearAppUpdate: () -> Unit = {},
     onOpenExportMembers: (List<UserProfile>, String) -> Unit,
     onOpenDownloadCsvTemplate: () -> Unit,
     onOpenImportCsv: () -> Unit,
@@ -141,8 +143,10 @@ fun LazyListScope.superAdminAccountsSection(
     item(key = "admin_app_update_card") {
         AdminAppUpdateCard(
             config = appUpdateConfig,
+            appUpdateNotificationCount = appUpdateNotificationCount,
             isBusy = isBusy,
-            onOpenManageUpdate = onOpenManageAppUpdate
+            onOpenManageUpdate = onOpenManageAppUpdate,
+            onRequestClearUpdate = onRequestClearAppUpdate
         )
     }
 
@@ -1285,10 +1289,14 @@ private fun SuperAdminDangerZoneCard(
 @Composable
 private fun AdminAppUpdateCard(
     config: AppUpdateConfig?,
+    appUpdateNotificationCount: Int,
     isBusy: Boolean,
-    onOpenManageUpdate: () -> Unit
+    onOpenManageUpdate: () -> Unit,
+    onRequestClearUpdate: () -> Unit
 ) {
     val bamperColors = LocalBamperColors.current
+    val hasConfiguredUpdate = config != null && config.latestVersionCode > 0L
+    val hasClearableUpdate = hasConfiguredUpdate || appUpdateNotificationCount > 0
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1323,10 +1331,13 @@ private fun AdminAppUpdateCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = if (config != null && config.latestVersionCode > 0L) {
-                            "Terdaftar: v${config.latestVersionName} (Build ${config.latestVersionCode}) • Terpasang: v${BuildConfig.VERSION_NAME}"
-                        } else {
-                            "Belum diatur • Versi terpasang saat ini v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+                        text = when {
+                            hasConfiguredUpdate ->
+                                "Terdaftar: v${config!!.latestVersionName} (Build ${config.latestVersionCode}) • Terpasang: v${BuildConfig.VERSION_NAME}"
+                            appUpdateNotificationCount > 0 ->
+                                "Info rilis kosong, namun masih ada $appUpdateNotificationCount notifikasi update di lonceng."
+                            else ->
+                                "Belum diatur • Versi terpasang saat ini v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1343,7 +1354,25 @@ private fun AdminAppUpdateCard(
             ) {
                 Icon(Icons.Filled.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(if (config != null && config.latestVersionCode > 0L) "Perbarui Versi & Link Drive" else "Atur Link Update Google Drive")
+                Text(if (hasConfiguredUpdate) "Perbarui Versi & Link Drive" else "Atur Link Update Google Drive")
+            }
+            if (hasClearableUpdate) {
+                OutlinedButton(
+                    onClick = onRequestClearUpdate,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("clear_app_update_admin_button")
+                ) {
+                    Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Hapus Info & Notifikasi Update")
+                }
             }
         }
     }

@@ -16,9 +16,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,9 +56,11 @@ fun AppUpdateStatusDialog(
     config: AppUpdateConfig?,
     checkedFromServer: Boolean,
     isSuperAdmin: Boolean,
+    appUpdateNotificationCount: Int = 0,
     onDismiss: () -> Unit,
     onOpenDriveUrl: (String) -> Unit,
-    onOpenManageUpdate: () -> Unit
+    onOpenManageUpdate: () -> Unit,
+    onRequestClearUpdate: (() -> Unit)? = null
 ) {
     val bamperColors = LocalBamperColors.current
     val updateAvailable = AppUpdateHelper.isUpdateAvailable(
@@ -181,6 +185,29 @@ fun AppUpdateStatusDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Atur Versi & Link Google Drive")
                     }
+                    val hasActiveUpdateOrNotifs =
+                        (config != null && config.latestVersionCode > 0L) || appUpdateNotificationCount > 0
+                    if (hasActiveUpdateOrNotifs && onRequestClearUpdate != null) {
+                        OutlinedButton(
+                            onClick = onRequestClearUpdate,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("status_dialog_clear_app_update_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Hapus Info & Notifikasi Update")
+                        }
+                    }
                 }
             }
         },
@@ -223,6 +250,7 @@ fun AppUpdateStatusDialog(
 fun ManageAppUpdateDialog(
     existingConfig: AppUpdateConfig?,
     isBusy: Boolean,
+    appUpdateNotificationCount: Int = 0,
     onDismiss: () -> Unit,
     onPublish: (
         versionCode: Long,
@@ -230,7 +258,8 @@ fun ManageAppUpdateDialog(
         driveUrl: String,
         releaseNotes: String,
         notifyMembers: Boolean
-    ) -> Unit
+    ) -> Unit,
+    onRequestClearUpdate: (() -> Unit)? = null
 ) {
     var versionName by rememberSaveable(existingConfig?.latestVersionName) {
         mutableStateOf(
@@ -362,6 +391,31 @@ fun ManageAppUpdateDialog(
                         onCheckedChange = { notifyMembers = it }
                     )
                 }
+                val hasActiveUpdateOrNotifs =
+                    (existingConfig != null && existingConfig.latestVersionCode > 0L) || appUpdateNotificationCount > 0
+                if (hasActiveUpdateOrNotifs && onRequestClearUpdate != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedButton(
+                        onClick = onRequestClearUpdate,
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("manage_dialog_clear_app_update_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Hapus Info & Notifikasi Update")
+                    }
+                }
                 if (!localError.isNullOrBlank()) {
                     Text(
                         text = localError!!,
@@ -399,6 +453,68 @@ fun ManageAppUpdateDialog(
                     .testTag("save_app_update_button")
             ) {
                 Text(if (isBusy) "Menyimpan..." else "Publikasikan")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text("Batal")
+            }
+        }
+    )
+}
+
+@Composable
+fun ClearAppUpdateConfirmationDialog(
+    existingConfig: AppUpdateConfig?,
+    appUpdateNotificationCount: Int,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        modifier = Modifier.testTag("clear_app_update_confirm_dialog"),
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.DeleteSweep,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Hapus Info & Notifikasi Update?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val versionLabel = if (existingConfig != null && existingConfig.latestVersionCode > 0L) {
+                    "v${existingConfig.latestVersionName} (Build ${existingConfig.latestVersionCode})"
+                } else {
+                    "yang tersisa"
+                }
+                Text(
+                    text = "Tindakan ini akan membersihkan pembaruan aplikasi $versionLabel secara menyeluruh:",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "• Menghilangkan banner update di Beranda seluruh anggota\n" +
+                        "• Menghapus status pembaruan di menu Cek Update Aplikasi\n" +
+                        "• Menghapus ${if (appUpdateNotificationCount > 0) "$appUpdateNotificationCount notifikasi" else "seluruh notifikasi"} update di daftar lonceng",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !isBusy,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("confirm_clear_app_update_button")
+            ) {
+                Text(if (isBusy) "Menghapus..." else "Hapus Sekarang")
             }
         },
         dismissButton = {

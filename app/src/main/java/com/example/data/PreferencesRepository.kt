@@ -60,12 +60,34 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    private fun dismissedAppUpdateKey(uid: String) = stringPreferencesKey("dismissed_app_update_$uid")
+
+    fun dismissedAppUpdateVersionFlow(uid: String): Flow<String?> =
+        context.bamperDataStore.data.map { prefs ->
+            if (uid.isBlank()) null else prefs[dismissedAppUpdateKey(uid)]
+        }
+
+    suspend fun dismissAppUpdateBanner(uid: String, versionKey: String) {
+        if (uid.isBlank() || versionKey.isBlank()) return
+        context.bamperDataStore.edit { prefs ->
+            prefs[dismissedAppUpdateKey(uid)] = versionKey
+        }
+    }
+
+    suspend fun clearDismissedAppUpdateBanner(uid: String) {
+        if (uid.isBlank()) return
+        context.bamperDataStore.edit { prefs ->
+            prefs.remove(dismissedAppUpdateKey(uid))
+        }
+    }
+
     suspend fun clearNotificationState(uid: String) {
         context.bamperDataStore.edit { prefs ->
             prefs.remove(notifiedIdsKey)
             prefs.remove(lastNotifiedMillisKey)
             if (uid.isNotBlank()) {
                 prefs.remove(dismissedNotifKey(uid))
+                prefs.remove(dismissedAppUpdateKey(uid))
             }
         }
     }

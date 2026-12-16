@@ -89,6 +89,7 @@ import com.example.ui.screens.AgendaScreen
 import com.example.ui.screens.AppUpdateStatusDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChangePasswordDialog
+import com.example.ui.screens.ClearAppUpdateConfirmationDialog
 import com.example.ui.screens.FinanceScreen
 import com.example.ui.screens.FirstLoginPasswordAlertDialog
 import com.example.ui.screens.HomeScreen
@@ -336,13 +337,19 @@ private fun AuthenticatedPortal(
     val databaseCleanupProgress by mainViewModel.databaseCleanupProgress.collectAsStateWithLifecycle()
     val databaseCleanupResult by mainViewModel.databaseCleanupResult.collectAsStateWithLifecycle()
     val appUpdateConfig by mainViewModel.appUpdateConfigState.collectAsStateWithLifecycle()
+    val dismissedAppUpdateKey by mainViewModel.dismissedAppUpdateKeyState.collectAsStateWithLifecycle()
     val appUpdateCheckBusy by mainViewModel.appUpdateCheckBusy.collectAsStateWithLifecycle()
     val appUpdateDialogState by mainViewModel.appUpdateDialogState.collectAsStateWithLifecycle()
+    val appUpdateNotificationCount = remember(notificationsState) {
+        ((notificationsState as? UiState.Success)?.data ?: emptyList())
+            .count { it.referenceId == "app_update" }
+    }
 
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var showScanScreen by rememberSaveable { mutableStateOf(false) }
     var showOptionalPasswordDialog by rememberSaveable { mutableStateOf(false) }
     var showManageAppUpdateDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearAppUpdateConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeepLink by remember { mutableStateOf<NotificationDeepLink?>(null) }
     var focusedAgendaId by rememberSaveable { mutableStateOf<String?>(null) }
     var requestedAgendaSubTab by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -560,6 +567,7 @@ private fun AuthenticatedPortal(
                         isBusy = actionBusy,
                         isProfileBusy = authBusy,
                         appUpdateConfig = appUpdateConfig,
+                        dismissedAppUpdateVersionKey = dismissedAppUpdateKey,
                         isCheckingAppUpdate = appUpdateCheckBusy,
                         onNavigateTab = { tab ->
                             if (tab == MainTab.SCAN) {
@@ -595,6 +603,7 @@ private fun AuthenticatedPortal(
                         },
                         onCheckAppUpdate = { mainViewModel.checkForAppUpdate() },
                         onOpenAppUpdateDetails = { mainViewModel.openCurrentAppUpdateDialog() },
+                        onDismissAppUpdateBanner = { mainViewModel.dismissAppUpdateBanner(it) },
                         onOpenDriveUrl = openDriveUrl,
                         onOpenManageAppUpdate = {
                             if (profile.parsedRole == UserRole.SUPER_ADMIN) {
@@ -779,9 +788,15 @@ private fun AuthenticatedPortal(
                             mainViewModel.clearDatabaseCleanupResult()
                         },
                         appUpdateConfig = appUpdateConfig,
+                        appUpdateNotificationCount = appUpdateNotificationCount,
                         onOpenManageAppUpdate = {
                             if (profile.parsedRole == UserRole.SUPER_ADMIN) {
                                 showManageAppUpdateDialog = true
+                            }
+                        },
+                        onRequestClearAppUpdate = {
+                            if (profile.parsedRole == UserRole.SUPER_ADMIN) {
+                                showClearAppUpdateConfirmDialog = true
                             }
                         },
                         focusedAgendaId = focusedAgendaId,
@@ -853,6 +868,7 @@ private fun AuthenticatedPortal(
             config = state.config,
             checkedFromServer = state.checkedFromServer,
             isSuperAdmin = profile.parsedRole == UserRole.SUPER_ADMIN,
+            appUpdateNotificationCount = appUpdateNotificationCount,
             onDismiss = { mainViewModel.dismissAppUpdateDialog() },
             onOpenDriveUrl = { url ->
                 mainViewModel.dismissAppUpdateDialog()
@@ -861,6 +877,11 @@ private fun AuthenticatedPortal(
             onOpenManageUpdate = {
                 mainViewModel.dismissAppUpdateDialog()
                 showManageAppUpdateDialog = true
+            },
+            onRequestClearUpdate = {
+                if (profile.parsedRole == UserRole.SUPER_ADMIN) {
+                    showClearAppUpdateConfirmDialog = true
+                }
             }
         )
     }
@@ -869,6 +890,7 @@ private fun AuthenticatedPortal(
         ManageAppUpdateDialog(
             existingConfig = appUpdateConfig,
             isBusy = actionBusy,
+            appUpdateNotificationCount = appUpdateNotificationCount,
             onDismiss = { if (!actionBusy) showManageAppUpdateDialog = false },
             onPublish = { versionCode, versionName, driveUrl, releaseNotes, notifyMembers ->
                 mainViewModel.publishAppUpdate(
@@ -880,6 +902,25 @@ private fun AuthenticatedPortal(
                     actor = profile
                 ) {
                     showManageAppUpdateDialog = false
+                }
+            },
+            onRequestClearUpdate = {
+                showClearAppUpdateConfirmDialog = true
+            }
+        )
+    }
+
+    if (showClearAppUpdateConfirmDialog && profile.parsedRole == UserRole.SUPER_ADMIN) {
+        ClearAppUpdateConfirmationDialog(
+            existingConfig = appUpdateConfig,
+            appUpdateNotificationCount = appUpdateNotificationCount,
+            isBusy = actionBusy,
+            onDismiss = { if (!actionBusy) showClearAppUpdateConfirmDialog = false },
+            onConfirm = {
+                mainViewModel.clearAppUpdate(actor = profile) {
+                    showClearAppUpdateConfirmDialog = false
+                    showManageAppUpdateDialog = false
+                    mainViewModel.dismissAppUpdateDialog()
                 }
             }
         )

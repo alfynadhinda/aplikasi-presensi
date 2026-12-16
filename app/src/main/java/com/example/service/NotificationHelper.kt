@@ -127,6 +127,16 @@ object NotificationHelper {
         }
     }
 
+    fun cancelNotifications(context: Context, notificationIds: Collection<String>) {
+        if (notificationIds.isEmpty()) return
+        val manager = NotificationManagerCompat.from(context)
+        notificationIds.forEach { rawId ->
+            if (rawId.isNotBlank()) {
+                runCatching { manager.cancel(rawId.hashCode()) }
+            }
+        }
+    }
+
     fun scheduleAgendaReminder(context: Context, agenda: Agenda) {
         val eventAtMillis = agenda.eventAt?.toDate()?.time ?: return
         val now = System.currentTimeMillis()

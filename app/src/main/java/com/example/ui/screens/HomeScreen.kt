@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -123,6 +124,7 @@ fun HomeScreen(
     isBusy: Boolean,
     isProfileBusy: Boolean = false,
     appUpdateConfig: AppUpdateConfig? = null,
+    dismissedAppUpdateVersionKey: String? = null,
     isCheckingAppUpdate: Boolean = false,
     onNavigateTab: (MainTab) -> Unit,
     onOpenScanQr: () -> Unit,
@@ -131,6 +133,7 @@ fun HomeScreen(
     onUpdateOwnProfile: (newName: String, newUsername: String?, onSuccess: () -> Unit) -> Unit = { _, _, _ -> },
     onCheckAppUpdate: () -> Unit = {},
     onOpenAppUpdateDetails: () -> Unit = {},
+    onDismissAppUpdateBanner: (AppUpdateConfig) -> Unit = {},
     onOpenDriveUrl: (String) -> Unit = {},
     onOpenManageAppUpdate: () -> Unit = {},
     onChangeThemeMode: (ThemeMode) -> Unit,
@@ -296,7 +299,14 @@ fun HomeScreen(
             }
 
             // App Update Available Banner (Google Drive)
-            if (AppUpdateHelper.isUpdateAvailable(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, appUpdateConfig) && appUpdateConfig != null) {
+            if (
+                AppUpdateHelper.isUpdateBannerVisible(
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    remote = appUpdateConfig,
+                    dismissedVersionKey = dismissedAppUpdateVersionKey
+                ) && appUpdateConfig != null
+            ) {
                 item(key = "app_update_banner") {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -307,48 +317,85 @@ fun HomeScreen(
                             .clickable(onClick = onOpenAppUpdateDetails)
                             .testTag("home_app_update_banner")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.SystemUpdate,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Update v${appUpdateConfig.latestVersionName} Tersedia",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = appUpdateConfig.releaseNotes.ifBlank {
-                                        "Unduh APK terbaru resmi melalui Google Drive."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Button(
-                                onClick = { onOpenDriveUrl(appUpdateConfig.driveUrl) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("banner_download_update_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.CloudDownload,
+                                    imageVector = Icons.Filled.SystemUpdate,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = 4.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Unduh")
+                                Spacer(Modifier.width(10.dp))
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(top = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Update v${appUpdateConfig.latestVersionName} Tersedia",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = appUpdateConfig.releaseNotes.ifBlank {
+                                            "Unduh APK terbaru resmi melalui Google Drive."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDismissAppUpdateBanner(appUpdateConfig) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("dismiss_app_update_banner_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Tutup banner pembaruan",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(end = 8.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = onOpenAppUpdateDetails,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text("Lihat Detail")
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Button(
+                                    onClick = { onOpenDriveUrl(appUpdateConfig.driveUrl) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("banner_download_update_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudDownload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Unduh APK")
+                                }
                             }
                         }
                     }

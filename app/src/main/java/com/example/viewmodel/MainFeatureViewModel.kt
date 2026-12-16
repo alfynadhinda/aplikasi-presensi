@@ -35,6 +35,7 @@ import com.example.model.UserProfile
 import com.example.model.UserRole
 import com.example.service.NotificationHelper
 import com.example.service.ReportExportService
+import com.example.util.AppUpdateHelper
 import com.example.util.CsvSkippedRow
 import com.example.util.CsvValidMemberRow
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -151,6 +152,10 @@ class MainFeatureViewModel(
                 }
             }
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val dismissedAppUpdateKeyState: StateFlow<String?> = preferencesRepository
+        .dismissedAppUpdateVersionFlow(currentUserId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val financeSummaryState: StateFlow<UiState<FinanceSummary>> = financeRepository.observeSummary()
@@ -841,7 +846,7 @@ class MainFeatureViewModel(
             superAdminRepository.fetchAppUpdateConfigFromServer()
                 .onSuccess { remoteConfig ->
                     _appUpdateDialogState.value = AppUpdateCheckDialogState(
-                        config = remoteConfig ?: appUpdateConfigState.value,
+                        config = remoteConfig,
                         checkedFromServer = true
                     )
                 }
@@ -861,6 +866,14 @@ class MainFeatureViewModel(
 
     fun dismissAppUpdateDialog() {
         _appUpdateDialogState.value = null
+    }
+
+    fun dismissAppUpdateBanner(config: AppUpdateConfig) {
+        val key = AppUpdateHelper.versionKey(config) ?: return
+        viewModelScope.launch {
+            preferencesRepository.dismissAppUpdateBanner(currentUserId, key)
+            _snackbarMessage.value = "Banner update v${config.latestVersionName} disembunyikan hingga ada versi lebih baru."
+        }
     }
 
     fun publishAppUpdate(
@@ -888,6 +901,44 @@ class MainFeatureViewModel(
             }.onFailure { err ->
                 _snackbarMessage.value = err.message ?: "Gagal mempublikasikan info pembaruan aplikasi."
             }
+            _actionBusy.value = false
+        }
+    }
+
+    fun clearAppUpdate(
+        actor: UserProfile,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_actionBusy.value) return
+        viewModelScope.launch {
+            _actionBusy.value = true
+            superAdminRepository.clearAppUpdateConfigAndNotifications(actor)
+                .onSuccess { result ->
+                    if (result.deletedNotificationIds.isNotEmpty()) {
+                        NotificationHelper.cancelNotifications(appContext, result.deletedNotificationIds)
+                    }
+                    preferencesRepository.clearDismissedAppUpdateBanner(currentUserId)
+                    if (_appUpdateDialogState.value != null) {
+                        _appUpdateDialogState.value = AppUpdateCheckDialogState(
+                            config = null,
+                            checkedFromServer = true
+                        )
+                    }
+                    _snackbarMessage.value = when {
+                        result.hadConfig && result.deletedNotificationIds.isNotEmpty() ->
+                            "Info update ${result.deletedVersionLabel} & ${result.deletedNotificationIds.size} notifikasi lonceng dihapus."
+                        result.hadConfig ->
+                            "Info update ${result.deletedVersionLabel} berhasil dihapus."
+                        result.deletedNotificationIds.isNotEmpty() ->
+                            "${result.deletedNotificationIds.size} notifikasi update berhasil dihapus."
+                        else ->
+                            "Tidak ada info update atau notifikasi update yang aktif."
+                    }
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _snackbarMessage.value = err.message ?: "Gagal menghapus info pembaruan aplikasi."
+                }
             _actionBusy.value = false
         }
     }

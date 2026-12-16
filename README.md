@@ -169,5 +169,5 @@ FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
 ### 4. Publikasi Pembaruan APK via Google Drive (`SUPER_ADMIN`)
 1. Unggah berkas APK rilis terbaru ke Google Drive dan aktifkan akses berbagi (*Anyone with the link can view*).
 2. Buka aplikasi sebagai `SUPER_ADMIN`, masuk ke **Kelola → Kelola Akun → Atur Link Update** (atau melalui **Pengaturan Profil → Atur Link Update (Google Drive)**).
-3. Isi **Kode Versi (`versionCode`)**, **Nama Versi (`versionName`)**, tempel tautan Google Drive `https://...`, tambahkan catatan rilis, dan centang opsi kirim notifikasi bila ingin langsung memberi tahu seluruh anggota.
-4. Anggota yang masih memakai versi lebih lama akan melihat **Banner Pembaruan** otomatis di **Beranda** dan dapat mengecek status kapan saja lewat **Pengaturan Profil → Cek Update Aplikasi**.
+3. Isi **Kode Versi (`versionCode`)**, **Nama Versi (`versionName`)**, tempel tautan Google Drive `https://...`, tambahkan catatan rilis, dan centang opsi kirim notifikasi bila ingin langsung memberi tahu seluruh anggota. Untuk mencabut rilis beserta banner, status cek update, dan notifikasi loncengnya sekaligus, tekan **Hapus Info & Notifikasi Update**.
+4. Anggota yang masih memakai versi lebih lama akan melihat **Banner Pembaruan** otomatis di **Beranda** (dapat ditutup per versi lewat tombol **`X`** hingga ada versi yang lebih baru) dan dapat mengecek status kapan saja lewat **Pengaturan Profil → Cek Update Aplikasi**.
